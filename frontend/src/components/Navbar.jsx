@@ -1,4 +1,4 @@
-﻿import { Link, useNavigate } from "react-router-dom";
+mport { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const Navbar = () => {

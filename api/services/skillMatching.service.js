@@ -1,4 +1,4 @@
-﻿import { db } from "../config/db.js";
+mport { db } from "../config/db.js";
 
 export const findMatches = async (req, res) => {
   try {

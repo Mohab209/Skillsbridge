@@ -1,4 +1,4 @@
-﻿import bcrypt from "bcrypt";
+mport bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { db } from "../config/db.js";
 import { verifyGoogleToken } from "./googleAuth.service.js";

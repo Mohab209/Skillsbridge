@@ -1,4 +1,4 @@
-﻿import fetch from "node-fetch";
+mport fetch from "node-fetch";
 
 export const assessSkill = async (req, res) => {
   try {

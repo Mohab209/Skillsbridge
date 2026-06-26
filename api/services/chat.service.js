@@ -1,4 +1,4 @@
-﻿import { db } from "../config/db.js";
+mport { db } from "../config/db.js";
 
 export const getConversations = async (req, res) => {
   try {

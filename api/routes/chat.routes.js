@@ -1,4 +1,4 @@
-﻿import express from "express";
+mport express from "express";
 import { authenticateToken } from "../middleware/auth.js";
 import { getConversations, getMessages, sendMessage } from "../services/chat.service.js";
 
