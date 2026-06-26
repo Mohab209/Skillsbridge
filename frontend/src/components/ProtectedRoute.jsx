@@ -1,4 +1,4 @@
-mport { Navigate } from "react-router-dom";
+port { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const ProtectedRoute = ({ children }) => {
