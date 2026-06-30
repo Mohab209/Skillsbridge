@@ -25,7 +25,7 @@ const Navbar = () => {
               <Link to="/chat" className={isActive("/chat")}>{t("chat")}</Link>
               
               <button onClick={toggleTheme} className="theme-toggle" title="Toggle Theme">
-                {theme === "light" ? "🌙" : "☀️"}
+                {theme === "light" ? "" : "☀️"}
               </button>
               
               <button onClick={toggleLanguage} className="lang-toggle" title="Toggle Language">
