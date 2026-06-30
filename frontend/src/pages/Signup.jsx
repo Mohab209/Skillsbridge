@@ -11,8 +11,10 @@ const Signup = () => {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { signup, googleLogin } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const navigate = useNavigate();
+
+  const isAr = language === "ar";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -22,38 +24,44 @@ const Signup = () => {
       await signup(name, email, password);
       navigate("/");
     } catch (err) {
-      setError(err.response?.data?.message || "Signup failed");
+      console.error("Signup error:", err);
+      setError(err.response?.data?.message || (isAr ? "فشل إنشاء الحساب" : "Signup failed"));
     } finally {
       setLoading(false);
     }
   };
 
   const handleGoogleSuccess = async (credentialResponse) => {
+    console.log("Google Success:", credentialResponse);
     setError("");
     setLoading(true);
     try {
       await googleLogin(credentialResponse);
       navigate("/");
     } catch (err) {
-      setError(err.response?.data?.message || "Google signup failed");
+      console.error("Google signup error:", err);
+      setError(err.response?.data?.message || (isAr ? "فشل التسجيل بـ Google" : "Google signup failed"));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleGoogleError = () => {
-    setError("Google signup failed - please try again");
+  const handleGoogleError = (error) => {
+    console.error("Google Error:", error);
+    setError(isAr ? "فشل التسجيل بـ Google" : "Google signup failed");
   };
 
   return (
     <div style={{ minHeight: "calc(100vh - 80px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "2rem" }}>
       <div className="card" style={{ width: "100%", maxWidth: "400px" }}>
         <h2 style={{ fontSize: "2rem", marginBottom: "2rem", textAlign: "center" }}>{t("createAccount")}</h2>
+        
         {error && (
           <div style={{ backgroundColor: "rgba(239, 68, 68, 0.1)", color: "var(--danger-color)", padding: "1rem", borderRadius: "0.5rem", marginBottom: "1rem" }}>
             {error}
           </div>
         )}
+        
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label className="label">{t("name")}</label>
@@ -98,7 +106,7 @@ const Signup = () => {
         
         <div style={{ textAlign: "center", margin: "1.5rem 0", color: "var(--text-secondary)", position: "relative" }}>
           <span style={{ background: "var(--card-bg)", padding: "0 1rem", position: "relative", zIndex: 1 }}>
-            {t("language") === "ar" ? "أو" : "OR"}
+            {isAr ? "أو" : "OR"}
           </span>
           <div style={{ position: "absolute", top: "50%", left: 0, right: 0, height: "1px", background: "var(--border-color)" }}></div>
         </div>
@@ -108,9 +116,9 @@ const Signup = () => {
             onSuccess={handleGoogleSuccess}
             onError={handleGoogleError}
             useOneTap
-            theme={document.documentElement.getAttribute("data-theme") === "dark" ? "filled_black" : "outline"}
+            theme="outline"
             text="signup_with"
-            locale={t("language") === "ar" ? "ar" : "en"}
+            locale={isAr ? "ar" : "en"}
           />
         </div>
         
