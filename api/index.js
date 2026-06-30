@@ -445,27 +445,42 @@ Respond with JSON only:
     if (!evaluation || !evaluation.level) {
       console.log("Using fallback evaluation");
       
-      // Simple scoring based on correct answers
-      let points = 0;
+      // Calculate max possible points and earned points
+      let maxPoints = 0;
+      let earnedPoints = 0;
+      let correctCount = 0;
+      
       answers.forEach(a => {
         if (a.type === "mcq" || a.type === "truefalse") {
-          if (a.is_correct) points += 1;
-        } else {
-          points += 1; // Give partial credit for text answers
+          maxPoints += 1;
+          if (a.is_correct) {
+            earnedPoints += 1;
+            correctCount += 1;
+          }
+        } else if (a.type === "code") {
+          maxPoints += 2;
+          earnedPoints += 1; // Partial credit for attempting
+        } else if (a.type === "essay") {
+          maxPoints += 2;
+          earnedPoints += 1; // Partial credit for attempting
         }
       });
       
+      // Calculate percentage based on actual max points
+      const percentage = maxPoints > 0 ? Math.round((earnedPoints / maxPoints) * 100) : 0;
+      
+      // Determine level based on percentage
       let level = "beginner";
-      if (points >= 10) level = "expert";
-      else if (points >= 7) level = "advanced";
-      else if (points >= 4) level = "intermediate";
+      if (percentage >= 90) level = "expert";
+      else if (percentage >= 70) level = "advanced";
+      else if (percentage >= 50) level = "intermediate";
       
       evaluation = {
         level: level,
-        score: Math.round((points / 13) * 100),
-        total_points: points,
-        justification: "Based on quiz performance",
-        feedback: "You answered " + points + " questions correctly out of " + answers.length
+        score: percentage,
+        total_points: earnedPoints + "/" + maxPoints,
+        justification: "Based on quiz performance: " + correctCount + " correct out of " + answers.length + " questions",
+        feedback: "You answered " + correctCount + " questions correctly out of " + answers.length + ". Your score is " + percentage + "%."
       };
     }
     
