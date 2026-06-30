@@ -58,21 +58,18 @@ const authenticateToken = (req, res, next) => {
 const calculateSimilarity = (skill1, skill2) => {
   const s1 = skill1.toLowerCase().trim();
   const s2 = skill2.toLowerCase().trim();
-  
   if (s1 === s2) return 100;
   if (s1.includes(s2) || s2.includes(s1)) return 85;
-  
   const words1 = s1.split(/[\s]+/);
   const words2 = s2.split(/[\s]+/);
   const common = words1.filter(w => words2.includes(w));
   if (common.length > 0) {
     return Math.round((common.length / Math.max(words1.length, words2.length)) * 100);
   }
-  
   return 0;
 };
 
-// Health Check
+// ============ HEALTH ============
 app.get("/api/health", async (req, res) => {
   try {
     await db.query("SELECT 1");
@@ -83,10 +80,10 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.get("/api", (req, res) => {
-  res.json({ message: "SkillsBridge API", version: "3.0.0" });
+  res.json({ message: "SkillsBridge API", version: "4.0.0" });
 });
 
-// Register
+// ============ AUTH ============
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
@@ -113,7 +110,6 @@ app.post("/api/auth/register", async (req, res) => {
   }
 });
 
-// Login
 app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -142,17 +138,12 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-// Google Login - IMPORTANT!
 app.post("/api/auth/google", async (req, res) => {
   try {
-    console.log("Google auth request received:", req.body);
     const { token, email, name, picture } = req.body;
-    
     if (!email || !name) {
       return res.status(400).json({ message: "Email and name required" });
     }
-    
-    console.log("Google auth - Email:", email, "Name:", name);
     
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email]);
     let userId;
@@ -162,10 +153,8 @@ app.post("/api/auth/google", async (req, res) => {
         [email, name]
       );
       userId = result.insertId;
-      console.log("New user created:", userId);
     } else {
       userId = users[0].User_ID;
-      console.log("Existing user:", userId);
     }
     
     const jwtToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
@@ -180,7 +169,7 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
-// Get User Skills
+// ============ USER SKILLS ============
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
@@ -193,10 +182,9 @@ app.get("/api/user-skills", authenticateToken, async (req, res) => {
   }
 });
 
-// Add Skill
 app.post("/api/user-skills", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, type } = req.body;
+    const { skill_name, type, skill_level } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name]);
@@ -208,25 +196,22 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
       skillId = skill[0].Skill_ID;
     }
     
-    const level = type === "HAS" ? null : null; // Will be set by assessment
-    
     const [result] = await db.query(
       "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)",
-      [req.userId, skillId, type || "HAS", level]
+      [req.userId, skillId, type || "HAS", skill_level || null]
     );
     
     res.status(201).json({ 
       success: true, 
-      message: type === "HAS" ? "Skill added - assessment required" : "Skill added",
-      id: result.insertId,
-      needsAssessment: type === "HAS"
+      message: "Skill added",
+      id: result.insertId
     });
   } catch (error) {
+    console.error("Add skill error:", error);
     res.status(500).json({ message: "Failed to add skill", error: error.message });
   }
 });
 
-// Delete Skill
 app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   try {
     await db.query("DELETE FROM user_skills WHERE ID = ? AND User_ID = ?", [req.params.id, req.userId]);
@@ -236,27 +221,167 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// AI Assessment
-app.post("/api/assessment", authenticateToken, async (req, res) => {
+// ============ QUIZ GENERATION ============
+app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, description, experience_years, projects, skill_id } = req.body;
+    const { skill_name } = req.body;
+    
+    console.log("Generating quiz for:", skill_name);
     
     if (!skill_name) {
       return res.status(400).json({ message: "Skill name required" });
     }
     
-    const prompt = `Assess the user's proficiency level in: ${skill_name}
+    const prompt = `Create a technical assessment quiz for the skill: ${skill_name}
 
-User's Description: ${description || "No description provided"}
-Years of Experience: ${experience_years || "Not specified"}
-Notable Projects: ${projects || "None mentioned"}
+Generate 4 questions of different types:
+1. MULTIPLE CHOICE (MCQ): 4 options (A, B, C, D), one correct
+2. TRUE/FALSE: A statement that is true or false
+3. CODE/TECHNICAL: Practical question (if applicable)
+4. ESSAY: Open-ended detailed explanation
 
-Determine the level: beginner, intermediate, advanced, or expert.
+For each question provide:
+- type: "mcq", "truefalse", "code", or "essay"
+- question: the question text
+- For MCQ: options array ["A) ...", "B) ...", "C) ...", "D) ..."] and correct_answer (A/B/C/D)
+- For True/False: correct_answer (true or false)
+- For Code: expected_approach (what a correct answer includes)
+- For Essay: key_points array
+- topic: what this tests
+- difficulty: "beginner" | "intermediate" | "advanced"
+
+Respond with JSON only (no markdown):
+{
+  "questions": [
+    {
+      "type": "mcq",
+      "question": "...",
+      "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
+      "correct_answer": "B",
+      "topic": "...",
+      "difficulty": "beginner"
+    },
+    {
+      "type": "truefalse",
+      "question": "...",
+      "correct_answer": true,
+      "topic": "...",
+      "difficulty": "intermediate"
+    },
+    {
+      "type": "code",
+      "question": "...",
+      "expected_approach": "...",
+      "topic": "...",
+      "difficulty": "advanced"
+    },
+    {
+      "type": "essay",
+      "question": "...",
+      "key_points": ["...", "..."],
+      "topic": "...",
+      "difficulty": "advanced"
+    }
+  ]
+}`;
+
+    let quizData = null;
+    
+    try {
+      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GLM_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "glm-4-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.7,
+        }),
+      });
+      
+      const data = await response.json();
+      const text = data.choices[0].message.content.trim();
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        quizData = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiError) {
+      console.error("Quiz generation failed:", aiError.message);
+    }
+    
+    if (!quizData || !quizData.questions || quizData.questions.length === 0) {
+      quizData = {
+        questions: [
+          {
+            type: "mcq",
+            question: "What is the primary purpose of " + skill_name + "?",
+            options: ["A) Data storage", "B) Problem solving", "C) Communication", "D) All of the above"],
+            correct_answer: "B",
+            topic: "Core concepts",
+            difficulty: "beginner"
+          },
+          {
+            type: "truefalse",
+            question: skill_name + " is used in production environments.",
+            correct_answer: true,
+            topic: "Practical use",
+            difficulty: "beginner"
+          },
+          {
+            type: "essay",
+            question: "Explain a practical use case for " + skill_name + " and describe the main challenges.",
+            key_points: ["Real-world application", "Common challenges", "Solutions"],
+            topic: "Practical understanding",
+            difficulty: "intermediate"
+          }
+        ]
+      };
+    }
+    
+    res.json({ success: true, quiz: quizData });
+  } catch (error) {
+    console.error("Quiz generation error:", error);
+    res.status(500).json({ message: "Failed to generate quiz", error: error.message });
+  }
+});
+
+// ============ QUIZ EVALUATION ============
+app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
+  try {
+    const { skill_name, answers } = req.body;
+    
+    console.log("Evaluating quiz for:", skill_name);
+    
+    if (!skill_name || !answers || answers.length === 0) {
+      return res.status(400).json({ message: "Skill name and answers required" });
+    }
+    
+    let questionsText = answers.map((a, i) => {
+      return "Question " + (i + 1) + " (" + a.type + "): " + a.question + "\nUser Answer: " + (a.answer || "No answer") + "\nCorrect Answer: " + (a.correct_answer || "N/A") + "\n";
+    }).join("\n");
+    
+    const prompt = `Evaluate this technical quiz for: ${skill_name}
+
+${questionsText}
+
+Score each question:
+- MCQ: 1 point if correct, 0 if wrong
+- True/False: 1 point if correct, 0 if wrong
+- Code: 0-2 points based on approach
+- Essay: 0-3 points based on depth
+
+Levels:
+- beginner (0-3 points)
+- intermediate (4-6 points)
+- advanced (7-9 points)
+- expert (10+ points)
 
 Respond with JSON only:
-{"level": "beginner|intermediate|advanced|expert", "justification": "brief reason", "confidence": 85}`;
+{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "total_points": 0-13, "justification": "brief reason", "feedback": "overall feedback"}`;
 
-    let aiResponse = null;
+    let evaluation = null;
     
     try {
       const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
@@ -273,71 +398,47 @@ Respond with JSON only:
       });
       
       const data = await response.json();
-      const content = data.choices[0].message.content.trim();
-      
-      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      const text = data.choices[0].message.content.trim();
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
-        aiResponse = JSON.parse(jsonMatch[0]);
+        evaluation = JSON.parse(jsonMatch[0]);
       }
     } catch (aiError) {
-      console.error("AI assessment failed:", aiError.message);
+      console.error("Evaluation failed:", aiError.message);
     }
     
-    if (!aiResponse || !aiResponse.level) {
-      aiResponse = {
-        level: "intermediate",
-        justification: "Default assessment",
-        confidence: 50
+    if (!evaluation || !evaluation.level) {
+      evaluation = {
+        level: "beginner",
+        score: 30,
+        total_points: 2,
+        justification: "Could not evaluate properly",
+        feedback: "Please try again"
       };
     }
     
-    if (skill_id) {
-      await db.query("UPDATE user_skills SET level = ? WHERE ID = ? AND User_ID = ?", [aiResponse.level, skill_id, req.userId]);
-    }
-    
-    res.json({
-      success: true,
-      assessment: aiResponse,
-      skill: skill_name
-    });
+    res.json({ success: true, evaluation: evaluation, skill: skill_name });
   } catch (error) {
-    console.error("Assessment error:", error);
-    res.status(500).json({ message: "Assessment failed", error: error.message });
+    console.error("Evaluation error:", error);
+    res.status(500).json({ message: "Evaluation failed", error: error.message });
   }
 });
 
-// Get Pending Assessments
-app.get("/api/assessment/pending", authenticateToken, async (req, res) => {
-  try {
-    const [skills] = await db.query(
-      "SELECT us.ID as id, s.Skill_Name as skill_name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level = 'pending'",
-      [req.userId]
-    );
-    res.json({ success: true, skills: skills });
-  } catch (error) {
-    res.status(500).json({ message: "Failed to fetch pending assessments", error: error.message });
-  }
-});
-
-// Match Skills
+// ============ MATCHING ============
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [myHasSkills] = await db.query(
-      "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level != 'pending'",
+      "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level IS NOT NULL",
       [req.userId]
     );
     
     const [myWantsSkills] = await db.query(
-      "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'",
+      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'",
       [req.userId]
     );
     
     if (myHasSkills.length === 0 || myWantsSkills.length === 0) {
-      return res.json({ 
-        success: true, 
-        matches: [],
-        message: "You need both HAS and WANTS skills to find matches"
-      });
+      return res.json({ success: true, matches: [] });
     }
     
     const [allUsers] = await db.query(
@@ -349,12 +450,12 @@ app.get("/api/match", authenticateToken, async (req, res) => {
     
     for (const otherUser of allUsers) {
       const [theirHasSkills] = await db.query(
-        "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level != 'pending'",
+        "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level IS NOT NULL",
         [otherUser.User_ID]
       );
       
       const [theirWantsSkills] = await db.query(
-        "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'",
+        "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'",
         [otherUser.User_ID]
       );
       
@@ -406,7 +507,6 @@ app.get("/api/match", authenticateToken, async (req, res) => {
     }
     
     matches.sort((a, b) => b.overall_score - a.overall_score);
-    
     res.json({ success: true, matches: matches });
   } catch (error) {
     console.error("Match error:", error);
@@ -414,7 +514,7 @@ app.get("/api/match", authenticateToken, async (req, res) => {
   }
 });
 
-// Chat Conversations
+// ============ CHAT ============
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
@@ -474,229 +574,5 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
     res.status(500).json({ message: "Failed to send message", error: error.message });
   }
 });
-
-
-// Generate Technical Quiz with Multiple Question Types
-app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
-  try {
-    const { skill_name } = req.body;
-    
-    console.log("Generating quiz for:", skill_name);
-    
-    if (!skill_name) {
-      return res.status(400).json({ message: "Skill name required" });
-    }
-    
-    const prompt = `You are creating a technical assessment quiz for: ${skill_name}
-
-Generate a quiz with 4 questions of different types:
-
-1. MULTIPLE CHOICE (MCQ): One question with 4 options (A, B, C, D) and one correct answer
-2. TRUE/FALSE: One statement that is either true or false
-3. CODE/TECHNICAL: A practical coding or technical question (if applicable to the skill)
-4. ESSAY: An open-ended question requiring detailed explanation
-
-For each question, provide:
-- type: "mcq", "truefalse", "code", or "essay"
-- question: the question text
-- For MCQ: options array and correct_answer (A/B/C/D)
-- For True/False: correct_answer (true/false)
-- For Code: expected_approach (what a correct answer should include)
-- For Essay: key_points (what should be mentioned)
-
-Respond with JSON only:
-{
-  "questions": [
-    {
-      "type": "mcq",
-      "question": "What is...",
-      "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
-      "correct_answer": "B",
-      "topic": "Core concepts",
-      "difficulty": "beginner"
-    },
-    {
-      "type": "truefalse",
-      "question": "Statement about...",
-      "correct_answer": true,
-      "topic": "Best practices",
-      "difficulty": "intermediate"
-    },
-    {
-      "type": "code",
-      "question": "Write code to...",
-      "expected_approach": "Should use X and handle Y",
-      "topic": "Practical application",
-      "difficulty": "advanced"
-    },
-    {
-      "type": "essay",
-      "question": "Explain how...",
-      "key_points": ["Point 1", "Point 2", "Point 3"],
-      "topic": "Deep understanding",
-      "difficulty": "expert"
-    }
-  ]
-}
-`;
-
-    let quizData = null;
-    
-    try {
-      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GLM_API_KEY,
-        },
-        body: JSON.stringify({
-          model: "glm-4-flash",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.7,
-        }),
-      });
-      
-      const data = await response.json();
-      const text = data.choices[0].message.content.trim();
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        quizData = JSON.parse(jsonMatch[0]);
-      }
-    } catch (aiError) {
-      console.error("Quiz generation failed:", aiError.message);
-    }
-    
-    if (!quizData || !quizData.questions || quizData.questions.length === 0) {
-      quizData = {
-        questions: [
-          {
-            type: "mcq",
-            question: `What is the primary purpose of ${skill_name}?`,
-            options: ["A) Data storage", "B) Problem solving", "C) Communication", "D) All of the above"],
-            correct_answer: "B",
-            topic: "Core concepts",
-            difficulty: "beginner"
-          },
-          {
-            type: "truefalse",
-            question: `${skill_name} can be used in production environments.`,
-            correct_answer: true,
-            topic: "Practical use",
-            difficulty: "beginner"
-          },
-          {
-            type: "essay",
-            question: `Explain a practical use case for ${skill_name} and describe the main challenges you might face.`,
-            key_points: ["Real-world application", "Common challenges", "Solutions"],
-            topic: "Practical understanding",
-            difficulty: "intermediate"
-          }
-        ]
-      };
-    }
-    
-    res.json({
-      success: true,
-      quiz: quizData
-    });
-  } catch (error) {
-    console.error("Quiz generation error:", error);
-    res.status(500).json({ message: "Failed to generate quiz", error: error.message });
-  }
-});
-
-// Evaluate Quiz Answers and Determine Level
-app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
-  try {
-    const { skill_name, answers } = req.body;
-    
-    console.log("Evaluating quiz for:", skill_name);
-    console.log("Answers received:", answers);
-    
-    if (!skill_name || !answers || answers.length === 0) {
-      return res.status(400).json({ message: "Skill name and answers required" });
-    }
-    
-    // Build evaluation prompt
-    let questionsText = answers.map((a, i) => 
-      `Question ${i + 1} (${a.type}): ${a.question}
-Answer: ${a.answer || "No answer"}
-Correct: ${a.correct_answer || "N/A"}
-`
-    ).join("
-");
-    
-    const prompt = `You are evaluating a technical quiz for: ${skill_name}
-
-Here are the questions and answers:
-
-${questionsText}
-
-Evaluate the overall performance and determine the candidate's proficiency level.
-
-Scoring:
-- MCQ: 1 point if correct, 0 if wrong
-- True/False: 1 point if correct, 0 if wrong
-- Code: 0-2 points based on approach
-- Essay: 0-3 points based on depth and accuracy
-
-Levels:
-- beginner (0-3 points): Basic understanding
-- intermediate (4-6 points): Can work independently
-- advanced (7-9 points): Deep understanding
-- expert (10+ points): Mastery level
-
-Respond with JSON only:
-{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "total_points": 0-13, "justification": "brief reason", "feedback": "overall feedback", "breakdown": [{"question": 1, "points": 2, "comment": "good/bad"}]}
-`;
-
-    let evaluation = null;
-    
-    try {
-      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GLM_API_KEY,
-        },
-        body: JSON.stringify({
-          model: "glm-4-flash",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.3,
-        }),
-      });
-      
-      const data = await response.json();
-      const text = data.choices[0].message.content.trim();
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        evaluation = JSON.parse(jsonMatch[0]);
-      }
-    } catch (aiError) {
-      console.error("Evaluation failed:", aiError.message);
-    }
-    
-    if (!evaluation || !evaluation.level) {
-      evaluation = {
-        level: "beginner",
-        score: 30,
-        total_points: 2,
-        justification: "Could not evaluate properly",
-        feedback: "Please try again",
-        breakdown: []
-      };
-    }
-    
-    res.json({
-      success: true,
-      evaluation: evaluation,
-      skill: skill_name
-    });
-  } catch (error) {
-    console.error("Evaluation error:", error);
-    res.status(500).json({ message: "Evaluation failed", error: error.message });
-  }
-});
-
 
 export default app;
