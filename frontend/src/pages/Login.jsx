@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { GoogleLogin } from "@react-oauth/google";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
 
 const Login = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const { login, googleLogin } = useAuth();
+  const { login } = useAuth();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
@@ -17,7 +18,7 @@ const Login = () => {
     setLoading(true);
     try {
       await login(email, password);
-      navigate("/dashboard");
+      navigate("/"); // Redirect to home/dashboard instead of /dashboard
     } catch (err) {
       setError(err.response?.data?.message || "Login failed");
     } finally {
@@ -25,27 +26,10 @@ const Login = () => {
     }
   };
 
-  const handleGoogleSuccess = async (credentialResponse) => {
-    setError("");
-    setLoading(true);
-    try {
-      await googleLogin(credentialResponse);
-      navigate("/dashboard");
-    } catch (err) {
-      setError(err.response?.data?.message || "Google login failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogleError = () => {
-    setError("Google login failed - please try again");
-  };
-
   return (
     <div style={{ minHeight: "calc(100vh - 80px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "2rem" }}>
       <div className="card" style={{ width: "100%", maxWidth: "400px" }}>
-        <h2 style={{ fontSize: "2rem", marginBottom: "2rem", textAlign: "center" }}>Welcome Back</h2>
+        <h2 style={{ fontSize: "2rem", marginBottom: "2rem", textAlign: "center" }}>{t("welcomeBack")}</h2>
         {error && (
           <div style={{ backgroundColor: "rgba(239, 68, 68, 0.1)", color: "var(--danger-color)", padding: "1rem", borderRadius: "0.5rem", marginBottom: "1rem" }}>
             {error}
@@ -53,7 +37,7 @@ const Login = () => {
         )}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="label">Email</label>
+            <label className="label">{t("email")}</label>
             <input
               type="email"
               className="input"
@@ -63,7 +47,7 @@ const Login = () => {
             />
           </div>
           <div className="form-group">
-            <label className="label">Password</label>
+            <label className="label">{t("password")}</label>
             <input
               type="password"
               className="input"
@@ -78,22 +62,12 @@ const Login = () => {
             style={{ width: "100%", marginBottom: "1rem" }}
             disabled={loading}
           >
-            {loading ? "Logging in..." : "Login"}
+            {loading ? t("loggingIn") : t("signIn")}
           </button>
         </form>
-        <div style={{ textAlign: "center", margin: "1.5rem 0", color: "var(--text-secondary)" }}>
-          OR
-        </div>
-        <div style={{ display: "flex", justifyContent: "center" }}>
-          <GoogleLogin
-            onSuccess={handleGoogleSuccess}
-            onError={handleGoogleError}
-            useOneTap
-          />
-        </div>
         <p style={{ textAlign: "center", marginTop: "1.5rem", color: "var(--text-secondary)" }}>
-          Don't have an account?{" "}
-          <Link to="/signup" style={{ color: "var(--primary-color)" }}>Sign up</Link>
+          {t("dontHaveAccount")}{" "}
+          <Link to="/signup" style={{ color: "var(--primary-color)" }}>{t("signUp")}</Link>
         </p>
       </div>
     </div>

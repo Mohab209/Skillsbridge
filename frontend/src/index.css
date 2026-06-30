@@ -597,3 +597,20 @@ body {
     font-size: 2rem;
   }
 }
+
+
+/* Fix scrollbar issues */
+html, body {
+  overflow-x: hidden;
+  width: 100%;
+  position: relative;
+}
+
+.home-page, .dashboard-page {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+* {
+  box-sizing: border-box;
+}

@@ -28,7 +28,12 @@ const Skills = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      await api.post("/user-skills", formData);
+      // Don't send level for WANTS skills
+      const dataToSubmit = formData.type === "WANTS" 
+        ? { ...formData, skill_level: null }
+        : formData;
+      
+      await api.post("/user-skills", dataToSubmit);
       setShowForm(false);
       setFormData({ skill_name: "", skill_level: "intermediate", type: "HAS" });
       fetchSkills();
@@ -54,15 +59,20 @@ const Skills = () => {
     return <span className="badge badge-warning">{t("iWant")}</span>;
   };
 
-  const getLevelBadge = (level) => {
+  const getLevelBadge = (level, type) => {
+    // Don't show level for WANTS skills
+    if (type === "WANTS" || !level) {
+      return null;
+    }
+    
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
       advanced: "success",
       expert: "danger"
     };
-    const color = levelMap[level?.toLowerCase()] || "secondary";
-    return <span className={"badge badge-" + color}>{t(level?.toLowerCase() || "intermediate")}</span>;
+    const color = levelMap[level.toLowerCase()] || "secondary";
+    return <span className={"badge badge-" + color}>{t(level.toLowerCase())}</span>;
   };
 
   return (
@@ -70,7 +80,7 @@ const Skills = () => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
         <h1 style={{ fontSize: "2rem" }}>{t("skills")}</h1>
         <button onClick={() => setShowForm(!showForm)} className="btn btn-primary">
-          {showForm ? "" : "+ " + t("addSkill")}
+          {showForm ? "✕" : "+ " + t("addSkill")}
         </button>
       </div>
 
@@ -101,19 +111,21 @@ const Skills = () => {
               </select>
             </div>
 
-            <div className="form-group">
-              <label className="label">{t("skillLevel")}</label>
-              <select
-                className="input"
-                value={formData.skill_level}
-                onChange={(e) => setFormData({ ...formData, skill_level: e.target.value })}
-              >
-                <option value="beginner">{t("beginner")}</option>
-                <option value="intermediate">{t("intermediate")}</option>
-                <option value="advanced">{t("advanced")}</option>
-                <option value="expert">{t("expert")}</option>
-              </select>
-            </div>
+            {formData.type === "HAS" && (
+              <div className="form-group">
+                <label className="label">{t("skillLevel")}</label>
+                <select
+                  className="input"
+                  value={formData.skill_level}
+                  onChange={(e) => setFormData({ ...formData, skill_level: e.target.value })}
+                >
+                  <option value="beginner">{t("beginner")}</option>
+                  <option value="intermediate">{t("intermediate")}</option>
+                  <option value="advanced">{t("advanced")}</option>
+                  <option value="expert">{t("expert")}</option>
+                </select>
+              </div>
+            )}
 
             <button type="submit" className="btn btn-primary">{t("addSkill")}</button>
           </form>
@@ -128,8 +140,8 @@ const Skills = () => {
               {getTypeBadge(skill.type)}
             </div>
 
-            <div style={{ marginBottom: "1rem" }}>
-              {getLevelBadge(skill.skill_level)}
+            <div style={{ marginBottom: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+              {getLevelBadge(skill.skill_level, skill.type)}
             </div>
 
             <button
