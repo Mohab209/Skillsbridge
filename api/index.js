@@ -208,7 +208,7 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
       skillId = skill[0].Skill_ID;
     }
     
-    const level = type === "HAS" ? "pending" : null;
+    const level = type === "HAS" ? null : null; // Will be set by assessment
     
     const [result] = await db.query(
       "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)",

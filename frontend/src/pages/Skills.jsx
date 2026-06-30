@@ -9,7 +9,7 @@ const Skills = () => {
     skill_name: "",
     type: "HAS"
   });
-  const [assessmentModal, setAssessmentModal] = useState(null);
+  const [showAssessment, setShowAssessment] = useState(false);
   const [assessmentData, setAssessmentData] = useState({
     description: "",
     experience_years: "",
@@ -18,6 +18,8 @@ const Skills = () => {
   const [assessing, setAssessing] = useState(false);
   const [assessmentResult, setAssessmentResult] = useState(null);
   const { t, language } = useLanguage();
+
+  const isAr = language === "ar";
 
   useEffect(() => {
     fetchSkills();
@@ -32,52 +34,72 @@ const Skills = () => {
     }
   };
 
-  const handleSubmit = async (e) => {
+  const handleAddSkill = (e) => {
     e.preventDefault();
-    try {
-      const response = await api.post("/user-skills", formData);
-      setShowForm(false);
-      setFormData({ skill_name: "", type: "HAS" });
-      fetchSkills();
-      
-      if (response.data.needsAssessment) {
-        setAssessmentModal({
-          id: response.data.id,
-          skill_name: formData.skill_name
-        });
-        setAssessmentResult(null);
-      }
-    } catch (error) {
-      console.error("Failed to add skill:", error);
+    
+    // If WANTS, add directly
+    if (formData.type === "WANTS") {
+      addSkillToDatabase(null);
+    } else {
+      // If HAS, show assessment modal FIRST
+      setShowAssessment(true);
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!confirm("Are you sure?")) return;
+  const addSkillToDatabase = async (level) => {
     try {
-      await api.delete("/user-skills/" + id);
+      const payload = {
+        skill_name: formData.skill_name,
+        type: formData.type,
+        skill_level: level
+      };
+      
+      await api.post("/user-skills", payload);
+      
+      setShowForm(false);
+      setFormData({ skill_name: "", type: "HAS" });
       fetchSkills();
     } catch (error) {
-      console.error("Failed to delete:", error);
+      console.error("Failed to add skill:", error);
+      alert(isAr ? "فشل إضافة المهارة" : "Failed to add skill");
     }
   };
 
   const handleAssessmentSubmit = async (e) => {
     e.preventDefault();
     setAssessing(true);
+    
     try {
-      const response = await api.post("/assessment", {
-        skill_id: assessmentModal.id,
-        skill_name: assessmentModal.skill_name,
+      // First, call AI assessment
+      const assessmentResponse = await api.post("/assessment", {
+        skill_name: formData.skill_name,
         ...assessmentData
       });
       
-      setAssessmentResult(response.data.assessment);
-      fetchSkills();
+      const determinedLevel = assessmentResponse.data.assessment.level;
+      setAssessmentResult(assessmentResponse.data.assessment);
+      
+      // Then add skill with the determined level
+      await addSkillToDatabase(determinedLevel);
+      
+      setShowAssessment(false);
+      setAssessmentData({ description: "", experience_years: "", projects: "" });
+      setAssessmentResult(null);
     } catch (error) {
       console.error("Assessment failed:", error);
+      alert(isAr ? "فشل التقييم" : "Assessment failed");
     } finally {
       setAssessing(false);
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!confirm(isAr ? "هل أنت متأكد؟" : "Are you sure?")) return;
+    try {
+      await api.delete("/user-skills/" + id);
+      fetchSkills();
+    } catch (error) {
+      console.error("Failed to delete:", error);
     }
   };
 
@@ -88,10 +110,8 @@ const Skills = () => {
     return <span className="badge badge-warning">{t("iWant")}</span>;
   };
 
-  const getLevelBadge = (level, type) => {
-    if (type === "WANTS" || !level || level === "pending") {
-      return null;
-    }
+  const getLevelBadge = (level) => {
+    if (!level) return null;
     
     const levelMap = {
       beginner: "primary",
@@ -113,8 +133,6 @@ const Skills = () => {
     return colors[level] || "#6b7280";
   };
 
-  const isAr = language === "ar";
-
   return (
     <div className="container" style={{ padding: "2rem 1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
@@ -127,7 +145,7 @@ const Skills = () => {
       {showForm && (
         <div className="card" style={{ marginBottom: "2rem" }}>
           <h2 style={{ fontSize: "1.5rem", marginBottom: "1.5rem" }}>{t("addSkill")}</h2>
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleAddSkill}>
             <div className="form-group">
               <label className="label">{t("skillName")}</label>
               <input
@@ -158,13 +176,15 @@ const Skills = () => {
                 </p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
                   {isAr 
-                    ? "بعد إضافة المهارة، سيحدد الذكاء الاصطناعي مستواك بناءً على وصفك وخبرتك"
-                    : "After adding the skill, AI will determine your level based on your description and experience"}
+                    ? "بعد الضغط على إضافة، سيُطلب منك وصف خبرتك لتحديد مستواك"
+                    : "After clicking Add, you will be asked to describe your experience to determine your level"}
                 </p>
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary">{t("addSkill")}</button>
+            <button type="submit" className="btn btn-primary">
+              {isAr ? "إضافة المهارة" : "Add Skill"}
+            </button>
           </form>
         </div>
       )}
@@ -178,20 +198,7 @@ const Skills = () => {
             </div>
 
             <div style={{ marginBottom: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-              {getLevelBadge(skill.skill_level, skill.type)}
-              
-              {skill.type === "HAS" && skill.skill_level === "pending" && (
-                <button
-                  onClick={() => {
-                    setAssessmentModal({ id: skill.id, skill_name: skill.skill_name });
-                    setAssessmentResult(null);
-                  }}
-                  className="btn btn-primary"
-                  style={{ padding: "0.35rem 0.875rem", fontSize: "0.8rem" }}
-                >
-                  {isAr ? "🤖 تقييم المستوى" : "🤖 Assess Level"}
-                </button>
-              )}
+              {getLevelBadge(skill.skill_level)}
             </div>
 
             <button
@@ -212,8 +219,8 @@ const Skills = () => {
         </div>
       )}
 
-      {/* AI Assessment Modal */}
-      {assessmentModal && (
+      {/* AI Assessment Modal - Shows BEFORE adding skill */}
+      {showAssessment && (
         <div style={{
           position: "fixed",
           top: 0,
@@ -235,7 +242,7 @@ const Skills = () => {
                   <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
                     {isAr ? "تم تقييم مستواك!" : "Your Level Has Been Assessed!"}
                   </h2>
-                  <p style={{ color: "var(--text-secondary)" }}>{assessmentModal.skill_name}</p>
+                  <p style={{ color: "var(--text-secondary)" }}>{formData.skill_name}</p>
                 </div>
 
                 <div style={{
@@ -281,9 +288,9 @@ const Skills = () => {
 
                 <button
                   onClick={() => {
-                    setAssessmentModal(null);
-                    setAssessmentResult(null);
+                    setShowAssessment(false);
                     setAssessmentData({ description: "", experience_years: "", projects: "" });
+                    setAssessmentResult(null);
                   }}
                   className="btn btn-primary"
                   style={{ width: "100%" }}
@@ -295,11 +302,12 @@ const Skills = () => {
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
                   <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "تقييم المستوى بالذكاء الاصطناعي" : "AI Skill Assessment"}
+                    {isAr ? "🤖 تقييم المستوى" : "🤖 AI Skill Assessment"}
                   </h2>
                   <button
                     onClick={() => {
-                      setAssessmentModal(null);
+                      setShowAssessment(false);
+                      setShowForm(false);
                       setAssessmentData({ description: "", experience_years: "", projects: "" });
                     }}
                     style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}
@@ -310,8 +318,8 @@ const Skills = () => {
 
                 <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem", fontSize: "0.9rem" }}>
                   {isAr
-                    ? "صف خبرتك في " + assessmentModal.skill_name + " وسيحدد الذكاء الاصطناعي مستواك"
-                    : "Describe your experience with " + assessmentModal.skill_name + " and AI will determine your level"}
+                    ? "صف خبرتك في " + formData.skill_name + " وسيحدد الذكاء الاصطناعي مستواك"
+                    : "Describe your experience with " + formData.skill_name + " and AI will determine your level"}
                 </p>
 
                 <form onSubmit={handleAssessmentSubmit}>
