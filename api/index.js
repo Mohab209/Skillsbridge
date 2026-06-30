@@ -475,4 +475,164 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
+
+// Generate Technical Question for Assessment
+app.post("/api/assessment/question", authenticateToken, async (req, res) => {
+  try {
+    const { skill_name, description, experience_years } = req.body;
+    
+    console.log("Generating question for:", skill_name);
+    
+    if (!skill_name) {
+      return res.status(400).json({ message: "Skill name required" });
+    }
+    
+    const prompt = `You are a technical interviewer assessing a candidate for: ${skill_name}
+
+Candidate's self-description: ${description || "Not provided"}
+Years of experience claimed: ${experience_years || "Not specified"}
+
+Generate ONE technical question that:
+1. Tests PRACTICAL knowledge (not just definitions)
+2. Is appropriate for someone who claims ${experience_years || "some"} years of experience
+3. Requires understanding, not just memorization
+4. Can be answered in 2-4 sentences
+5. Has a clear correct answer that experts would agree on
+
+Respond with JSON only:
+{"question": "the question text", "topic": "what this tests", "difficulty": "beginner|intermediate|advanced"}
+
+Example for Python with 2 years experience:
+{"question": "Explain the difference between a list and a tuple in Python, and give a practical example of when you would use each one.", "topic": "Data structures", "difficulty": "intermediate"}
+`;
+
+    let questionData = null;
+    
+    try {
+      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GLM_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "glm-4-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.7,
+        }),
+      });
+      
+      const data = await response.json();
+      const text = data.choices[0].message.content.trim();
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        questionData = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiError) {
+      console.error("Question generation failed:", aiError.message);
+    }
+    
+    if (!questionData || !questionData.question) {
+      questionData = {
+        question: `Explain a practical example of how you have used ${skill_name} in a real project. What challenges did you face and how did you solve them?`,
+        topic: "Practical experience",
+        difficulty: "intermediate"
+      };
+    }
+    
+    res.json({
+      success: true,
+      question: questionData
+    });
+  } catch (error) {
+    console.error("Question generation error:", error);
+    res.status(500).json({ message: "Failed to generate question", error: error.message });
+  }
+});
+
+// Evaluate Answer and Determine Level
+app.post("/api/assessment/evaluate", authenticateToken, async (req, res) => {
+  try {
+    const { skill_name, description, experience_years, question, answer } = req.body;
+    
+    console.log("Evaluating answer for:", skill_name);
+    
+    if (!skill_name || !answer) {
+      return res.status(400).json({ message: "Skill name and answer required" });
+    }
+    
+    const prompt = `You are a technical interviewer evaluating a candidate's answer.
+
+Skill being assessed: ${skill_name}
+Candidate's self-description: ${description || "Not provided"}
+Years of experience claimed: ${experience_years || "Not specified"}
+
+Question asked: ${question}
+
+Candidate's answer: ${answer}
+
+Evaluate the answer and determine the candidate's actual proficiency level. Consider:
+1. Technical accuracy of the answer
+2. Depth of understanding shown
+3. Whether the answer matches the claimed experience level
+4. Practical vs theoretical knowledge
+
+Levels:
+- beginner: Basic understanding, can explain concepts but not apply them
+- intermediate: Can work independently, understands practical applications
+- advanced: Deep understanding, can explain complex concepts and trade-offs
+- expert: Mastery level, can teach others and architect solutions
+
+Respond with JSON only:
+{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "justification": "brief reason why", "feedback": "what was good/bad about the answer", "correct": true|false}
+`;
+
+    let evaluation = null;
+    
+    try {
+      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GLM_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "glm-4-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.3,
+        }),
+      });
+      
+      const data = await response.json();
+      const text = data.choices[0].message.content.trim();
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        evaluation = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiError) {
+      console.error("Evaluation failed:", aiError.message);
+    }
+    
+    if (!evaluation || !evaluation.level) {
+      evaluation = {
+        level: "beginner",
+        score: 30,
+        justification: "Could not evaluate answer properly",
+        feedback: "Please try again with a more detailed answer",
+        correct: false
+      };
+    }
+    
+    res.json({
+      success: true,
+      evaluation: evaluation,
+      skill: skill_name
+    });
+  } catch (error) {
+    console.error("Evaluation error:", error);
+    res.status(500).json({ message: "Evaluation failed", error: error.message });
+  }
+});
+
+
 export default app;

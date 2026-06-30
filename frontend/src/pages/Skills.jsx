@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import api from "../api/api.js";
 import { useLanguage } from "../context/LanguageContext.jsx";
 
@@ -9,21 +9,97 @@ const Skills = () => {
     skill_name: "",
     type: "HAS"
   });
-  const [showAssessment, setShowAssessment] = useState(false);
-  const [assessmentData, setAssessmentData] = useState({
+  
+  // Quiz state
+  const [quizStep, setQuizStep] = useState(0); // 0: hidden, 1: description, 2: question, 3: result
+  const [descriptionData, setDescriptionData] = useState({
     description: "",
-    experience_years: "",
-    projects: ""
+    experience_years: ""
   });
-  const [assessing, setAssessing] = useState(false);
-  const [assessmentResult, setAssessmentResult] = useState(null);
+  const [currentQuestion, setCurrentQuestion] = useState(null);
+  const [answer, setAnswer] = useState("");
+  const [quizResult, setQuizResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [cheatWarning, setCheatWarning] = useState(null);
+  const [pasteCount, setPasteCount] = useState(0);
+  
+  const answerRef = useRef(null);
   const { t, language } = useLanguage();
-
   const isAr = language === "ar";
 
   useEffect(() => {
     fetchSkills();
   }, []);
+
+  // Anti-cheat: Detect tab switch
+  useEffect(() => {
+    if (quizStep === 2) {
+      const handleVisibilityChange = () => {
+        if (document.hidden) {
+          handleCheatDetected("tab_switch");
+        }
+      };
+      
+      const handleBlur = () => {
+        handleCheatDetected("window_blur");
+      };
+      
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+      window.addEventListener("blur", handleBlur);
+      
+      return () => {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+        window.removeEventListener("blur", handleBlur);
+      };
+    }
+  }, [quizStep]);
+
+  // Anti-cheat: Detect paste
+  useEffect(() => {
+    if (quizStep === 2 && answerRef.current) {
+      const textarea = answerRef.current;
+      
+      const handlePaste = (e) => {
+        e.preventDefault();
+        const newCount = pasteCount + 1;
+        setPasteCount(newCount);
+        
+        if (newCount >= 2) {
+          handleCheatDetected("paste");
+          return;
+        }
+        
+        // Insert plain text only (strip formatting)
+        const text = (e.clipboardData || window.clipboardData).getData("text");
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const value = textarea.value;
+        textarea.value = value.substring(0, start) + text + value.substring(end);
+        textarea.selectionStart = textarea.selectionEnd = start + text.length;
+        
+        setCheatWarning(isAr 
+          ? "تحذير: تم كشف لصق نص. اللصق مرة أخرى سيلغي الامتحان." 
+          : "Warning: Paste detected. Pasting again will cancel the exam.");
+        
+        setTimeout(() => setCheatWarning(null), 3000);
+      };
+      
+      textarea.addEventListener("paste", handlePaste);
+      return () => textarea.removeEventListener("paste", handlePaste);
+    }
+  }, [quizStep, pasteCount]);
+
+  const handleCheatDetected = (reason) => {
+    console.log("Cheat detected:", reason);
+    setCheatWarning(null);
+    setPasteCount(0);
+    setQuizStep(0);
+    setAnswer("");
+    setCurrentQuestion(null);
+    alert(isAr 
+      ? "تم إلغاء الامتحان! تم كشف محاولة غش (تبديل التاب أو لصق نص). ابدأ من جديد." 
+      : "Exam cancelled! Cheat attempt detected (tab switch or paste). Start over.");
+  };
 
   const fetchSkills = async () => {
     try {
@@ -37,12 +113,74 @@ const Skills = () => {
   const handleAddSkill = (e) => {
     e.preventDefault();
     
-    // If WANTS, add directly
     if (formData.type === "WANTS") {
       addSkillToDatabase(null);
     } else {
-      // If HAS, show assessment modal FIRST
-      setShowAssessment(true);
+      setQuizStep(1);
+    }
+  };
+
+  const handleDescriptionSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    
+    try {
+      const response = await api.post("/assessment/question", {
+        skill_name: formData.skill_name,
+        ...descriptionData
+      });
+      
+      setCurrentQuestion(response.data.question);
+      setQuizStep(2);
+      setPasteCount(0);
+      setAnswer("");
+    } catch (error) {
+      console.error("Failed to generate question:", error);
+      alert(isAr ? "فشل توليد السؤال" : "Failed to generate question");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAnswerSubmit = async (e) => {
+    e.preventDefault();
+    
+    if (answer.trim().length < 20) {
+      alert(isAr 
+        ? "الإجابة قصيرة جداً. اكتب إجابة مفصلة (20 حرف على الأقل)." 
+        : "Answer too short. Write a detailed answer (at least 20 characters).");
+      return;
+    }
+    
+    setLoading(true);
+    
+    try {
+      const response = await api.post("/assessment/evaluate", {
+        skill_name: formData.skill_name,
+        ...descriptionData,
+        question: currentQuestion.question,
+        answer: answer
+      });
+      
+      const evaluation = response.data.evaluation;
+      setQuizResult(evaluation);
+      setQuizStep(3);
+      
+      // Save skill with determined level after showing result
+      setTimeout(async () => {
+        try {
+          await addSkillToDatabase(evaluation.level);
+          resetQuiz();
+        } catch (error) {
+          console.error("Failed to save skill:", error);
+        }
+      }, 3000);
+      
+    } catch (error) {
+      console.error("Evaluation failed:", error);
+      alert(isAr ? "فشل التقييم" : "Evaluation failed");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -55,42 +193,23 @@ const Skills = () => {
       };
       
       await api.post("/user-skills", payload);
-      
       setShowForm(false);
       setFormData({ skill_name: "", type: "HAS" });
-      fetchSkills();
+      await fetchSkills();
     } catch (error) {
       console.error("Failed to add skill:", error);
-      alert(isAr ? "فشل إضافة المهارة" : "Failed to add skill");
+      throw error;
     }
   };
 
-  const handleAssessmentSubmit = async (e) => {
-    e.preventDefault();
-    setAssessing(true);
-    
-    try {
-      // First, call AI assessment
-      const assessmentResponse = await api.post("/assessment", {
-        skill_name: formData.skill_name,
-        ...assessmentData
-      });
-      
-      const determinedLevel = assessmentResponse.data.assessment.level;
-      setAssessmentResult(assessmentResponse.data.assessment);
-      
-      // Then add skill with the determined level
-      await addSkillToDatabase(determinedLevel);
-      
-      setShowAssessment(false);
-      setAssessmentData({ description: "", experience_years: "", projects: "" });
-      setAssessmentResult(null);
-    } catch (error) {
-      console.error("Assessment failed:", error);
-      alert(isAr ? "فشل التقييم" : "Assessment failed");
-    } finally {
-      setAssessing(false);
-    }
+  const resetQuiz = () => {
+    setQuizStep(0);
+    setDescriptionData({ description: "", experience_years: "" });
+    setCurrentQuestion(null);
+    setAnswer("");
+    setQuizResult(null);
+    setCheatWarning(null);
+    setPasteCount(0);
   };
 
   const handleDelete = async (id) => {
@@ -112,7 +231,6 @@ const Skills = () => {
 
   const getLevelBadge = (level) => {
     if (!level) return null;
-    
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
@@ -127,7 +245,7 @@ const Skills = () => {
     const colors = {
       beginner: "#3b82f6",
       intermediate: "#f59e0b",
-      advanced: "#10b981",
+      advanced: "10b981",
       expert: "#ef4444"
     };
     return colors[level] || "#6b7280";
@@ -172,18 +290,23 @@ const Skills = () => {
             {formData.type === "HAS" && (
               <div style={{ padding: "1rem", backgroundColor: "rgba(99, 102, 241, 0.1)", borderRadius: "0.5rem", marginBottom: "1rem", borderLeft: "4px solid var(--primary-color)" }}>
                 <p style={{ fontSize: "0.9rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "0.5rem" }}>
-                  🤖 {isAr ? "تقييم الذكاء الاصطناعي مطلوب" : "AI Assessment Required"}
+                   {isAr ? "اختبار تقني مطلوب" : "Technical Quiz Required"}
                 </p>
-                <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
+                <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
                   {isAr 
-                    ? "بعد الضغط على إضافة، سيُطلب منك وصف خبرتك لتحديد مستواك"
-                    : "After clicking Add, you will be asked to describe your experience to determine your level"}
+                    ? "سيتم اختبارك بسؤال تقني لتحديد مستواك الحقيقي"
+                    : "You will be tested with a technical question to determine your actual level"}
+                </p>
+                <p style={{ fontSize: "0.8rem", color: "var(--danger-color)" }}>
+                  ⚠️ {isAr 
+                    ? "تحذير: تبديل التاب أو لصق نص سيلغي الامتحان فوراً"
+                    : "Warning: Tab switch or paste will immediately cancel the exam"}
                 </p>
               </div>
             )}
 
             <button type="submit" className="btn btn-primary">
-              {isAr ? "إضافة المهارة" : "Add Skill"}
+              {isAr ? "متابعة" : "Continue"}
             </button>
           </form>
         </div>
@@ -212,176 +335,261 @@ const Skills = () => {
         ))}
       </div>
 
-      {skills.length === 0 && !showForm && (
+      {skills.length === 0 && !showForm && quizStep === 0 && (
         <div style={{ textAlign: "center", padding: "3rem", color: "var(--text-secondary)" }}>
           <p style={{ fontSize: "1.25rem", marginBottom: "1rem" }}>{t("noSkills")}</p>
           <p>{t("noSkillsDesc")}</p>
         </div>
       )}
 
-      {/* AI Assessment Modal - Shows BEFORE adding skill */}
-      {showAssessment && (
+      {/* Quiz Modal - Multi-step */}
+      {quizStep > 0 && (
         <div style={{
           position: "fixed",
           top: 0,
           left: 0,
           right: 0,
           bottom: 0,
-          backgroundColor: "rgba(0, 0, 0, 0.5)",
+          backgroundColor: "rgba(0, 0, 0, 0.7)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           zIndex: 1000,
           padding: "1rem"
         }}>
-          <div className="card" style={{ maxWidth: "500px", width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
-            {assessmentResult ? (
+          <div className="card" style={{ maxWidth: "600px", width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
+            
+            {/* Cheat Warning Banner */}
+            {cheatWarning && (
+              <div style={{
+                padding: "1rem",
+                backgroundColor: "rgba(239, 68, 68, 0.1)",
+                color: "var(--danger-color)",
+                borderRadius: "0.5rem",
+                marginBottom: "1rem",
+                border: "1px solid var(--danger-color)",
+                fontWeight: "600",
+                textAlign: "center"
+              }}>
+                ⚠️ {cheatWarning}
+              </div>
+            )}
+
+            {/* Progress Indicator */}
+            <div style={{ display: "flex", justifyContent: "center", gap: "0.5rem", marginBottom: "1.5rem" }}>
+              {[1, 2, 3].map(step => (
+                <div key={step} style={{
+                  width: "40px",
+                  height: "4px",
+                  borderRadius: "2px",
+                  backgroundColor: quizStep >= step ? "var(--primary-color)" : "var(--border-color)"
+                }}></div>
+              ))}
+            </div>
+
+            {/* Step 1: Description */}
+            {quizStep === 1 && (
               <>
-                <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
-                  <div style={{ fontSize: "4rem", marginBottom: "1rem" }}>🎯</div>
-                  <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
-                    {isAr ? "تم تقييم مستواك!" : "Your Level Has Been Assessed!"}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                  <h2 style={{ fontSize: "1.5rem" }}>
+                    {isAr ? "📝 الخطوة 1: صف خبرتك" : " Step 1: Describe Your Experience"}
                   </h2>
-                  <p style={{ color: "var(--text-secondary)" }}>{formData.skill_name}</p>
+                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer" }}>✕</button>
                 </div>
+
+                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
+                  {isAr 
+                    ? `أخبرنا عن خبرتك في ${formData.skill_name}`
+                    : `Tell us about your experience with ${formData.skill_name}`}
+                </p>
+
+                <form onSubmit={handleDescriptionSubmit}>
+                  <div className="form-group">
+                    <label className="label">{isAr ? "سنوات الخبرة" : "Years of Experience"}</label>
+                    <input
+                      type="number"
+                      className="input"
+                      value={descriptionData.experience_years}
+                      onChange={(e) => setDescriptionData({ ...descriptionData, experience_years: e.target.value })}
+                      min="0"
+                      max="50"
+                      step="0.5"
+                      required
+                      placeholder="2"
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="label">{isAr ? "صف خبرتك ومشاريعك" : "Describe your experience and projects"}</label>
+                    <textarea
+                      className="input"
+                      value={descriptionData.description}
+                      onChange={(e) => setDescriptionData({ ...descriptionData, description: e.target.value })}
+                      rows={5}
+                      required
+                      placeholder={isAr
+                        ? "مثال: عملت على مشاريع تحليل بيانات باستخدام Python وpandas لمدة سنتين..."
+                        : "e.g., I worked on data analysis projects using Python and pandas for 2 years..."}
+                    />
+                  </div>
+
+                  <button type="submit" className="btn btn-primary" style={{ width: "100%" }} disabled={loading}>
+                    {loading 
+                      ? (isAr ? "جاري توليد السؤال..." : "Generating question...") 
+                      : (isAr ? "التالي: السؤال التقني →" : "Next: Technical Question →")}
+                  </button>
+                </form>
+              </>
+            )}
+
+            {/* Step 2: Technical Question */}
+            {quizStep === 2 && currentQuestion && (
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
+                  <h2 style={{ fontSize: "1.5rem" }}>
+                    {isAr ? " السؤال التقني" : "🎯 Technical Question"}
+                  </h2>
+                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer" }}>✕</button>
+                </div>
+
+                <div style={{
+                  padding: "1.5rem",
+                  backgroundColor: "rgba(99, 102, 241, 0.1)",
+                  borderRadius: "0.5rem",
+                  marginBottom: "1rem",
+                  borderLeft: "4px solid var(--primary-color)"
+                }}>
+                  <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem" }}>
+                    <span className="badge badge-primary">{currentQuestion.topic}</span>
+                    <span className="badge badge-warning">{currentQuestion.difficulty}</span>
+                  </div>
+                  <p style={{ fontSize: "1.1rem", fontWeight: "600", lineHeight: "1.6" }}>
+                    {currentQuestion.question}
+                  </p>
+                </div>
+
+                <div style={{
+                  padding: "0.75rem",
+                  backgroundColor: "rgba(239, 68, 68, 0.05)",
+                  borderRadius: "0.5rem",
+                  marginBottom: "1rem",
+                  fontSize: "0.85rem",
+                  color: "var(--danger-color)",
+                  border: "1px dashed var(--danger-color)"
+                }}>
+                  ️ {isAr 
+                    ? "لا تقم بتبديل التاب أو لصق نص. الإجابة يجب أن تكون من كتابتك."
+                    : "Do not switch tabs or paste text. Answer must be in your own words."}
+                </div>
+
+                <form onSubmit={handleAnswerSubmit}>
+                  <div className="form-group">
+                    <label className="label">{isAr ? "إجابتك" : "Your Answer"}</label>
+                    <textarea
+                      ref={answerRef}
+                      className="input"
+                      value={answer}
+                      onChange={(e) => setAnswer(e.target.value)}
+                      rows={6}
+                      required
+                      placeholder={isAr
+                        ? "اكتب إجابتك هنا بالتفصيل..."
+                        : "Write your detailed answer here..."}
+                      style={{ fontFamily: "monospace" }}
+                    />
+                    <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.5rem" }}>
+                      {answer.length} {isAr ? "حرف" : "characters"} 
+                      {answer.length < 20 && ` (${isAr ? "20 حرف على الأقل مطلوب" : "20 characters minimum required"})`}
+                    </p>
+                  </div>
+
+                  <button 
+                    type="submit" 
+                    className="btn btn-primary" 
+                    style={{ width: "100%" }} 
+                    disabled={loading || answer.trim().length < 20}
+                  >
+                    {loading 
+                      ? (isAr ? "جاري التقييم..." : "Evaluating...") 
+                      : (isAr ? "📤 إرسال الإجابة" : "📤 Submit Answer")}
+                  </button>
+                </form>
+              </>
+            )}
+
+            {/* Step 3: Result */}
+            {quizStep === 3 && quizResult && (
+              <div style={{ textAlign: "center", padding: "1rem" }}>
+                <div style={{ fontSize: "4rem", marginBottom: "1rem" }}>
+                  {quizResult.correct ? "✅" : "️"}
+                </div>
+                <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
+                  {isAr ? "تم التقييم!" : "Assessment Complete!"}
+                </h2>
+                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>{formData.skill_name}</p>
 
                 <div style={{
                   padding: "1.5rem",
                   backgroundColor: "var(--bg-tertiary)",
                   borderRadius: "0.5rem",
-                  textAlign: "center",
-                  marginBottom: "1.5rem"
+                  marginBottom: "1rem"
                 }}>
                   <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
-                    {isAr ? "مستواك المقترح" : "Your Assessed Level"}
+                    {isAr ? "مستواك المحدد" : "Your Determined Level"}
                   </p>
                   <span
                     className="badge"
                     style={{
                       fontSize: "1.5rem",
                       padding: "0.75rem 1.5rem",
-                      backgroundColor: getLevelColor(assessmentResult.level),
+                      backgroundColor: getLevelColor(quizResult.level),
                       color: "white",
-                      textTransform: "capitalize"
+                      textTransform: "capitalize",
+                      display: "inline-block",
+                      marginBottom: "0.5rem"
                     }}
                   >
-                    {t(assessmentResult.level)}
+                    {t(quizResult.level)}
                   </span>
-                  <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.5rem" }}>
-                    {isAr ? "ثقة التقييم" : "Confidence"}: {assessmentResult.confidence}%
+                  <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
+                    {isAr ? "النتيجة" : "Score"}: {quizResult.score}/100
                   </p>
                 </div>
 
-                {assessmentResult.justification && (
+                {quizResult.feedback && (
                   <div style={{
                     padding: "1rem",
                     backgroundColor: "rgba(99, 102, 241, 0.1)",
                     borderRadius: "0.5rem",
-                    marginBottom: "1.5rem"
+                    marginBottom: "1rem",
+                    textAlign: "left"
                   }}>
-                    <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "0.5rem", fontWeight: "600" }}>
-                      {isAr ? "التبرير" : "Justification"}:
+                    <p style={{ fontSize: "0.85rem", fontWeight: "600", marginBottom: "0.5rem" }}>
+                      {isAr ? "ملاحظات التقييم" : "Feedback"}:
                     </p>
-                    <p style={{ fontSize: "0.9rem" }}>{assessmentResult.justification}</p>
+                    <p style={{ fontSize: "0.9rem" }}>{quizResult.feedback}</p>
                   </div>
                 )}
 
-                <button
-                  onClick={() => {
-                    setShowAssessment(false);
-                    setAssessmentData({ description: "", experience_years: "", projects: "" });
-                    setAssessmentResult(null);
-                  }}
-                  className="btn btn-primary"
-                  style={{ width: "100%" }}
-                >
-                  {isAr ? "إغلاق" : "Close"}
-                </button>
-              </>
-            ) : (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
-                  <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "🤖 تقييم المستوى" : "🤖 AI Skill Assessment"}
-                  </h2>
-                  <button
-                    onClick={() => {
-                      setShowAssessment(false);
-                      setShowForm(false);
-                      setAssessmentData({ description: "", experience_years: "", projects: "" });
-                    }}
-                    style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}
-                  >
-                    ✕
-                  </button>
-                </div>
+                {quizResult.justification && (
+                  <div style={{
+                    padding: "1rem",
+                    backgroundColor: "var(--bg-tertiary)",
+                    borderRadius: "0.5rem",
+                    marginBottom: "1rem",
+                    textAlign: "left"
+                  }}>
+                    <p style={{ fontSize: "0.85rem", fontWeight: "600", marginBottom: "0.5rem" }}>
+                      {isAr ? "التبرير" : "Justification"}:
+                    </p>
+                    <p style={{ fontSize: "0.9rem" }}>{quizResult.justification}</p>
+                  </div>
+                )}
 
-                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem", fontSize: "0.9rem" }}>
-                  {isAr
-                    ? "صف خبرتك في " + formData.skill_name + " وسيحدد الذكاء الاصطناعي مستواك"
-                    : "Describe your experience with " + formData.skill_name + " and AI will determine your level"}
+                <p style={{ color: "var(--success-color)", fontWeight: "600" }}>
+                  {isAr ? "✓ جاري حفظ المهارة..." : "✓ Saving skill..."}
                 </p>
-
-                <form onSubmit={handleAssessmentSubmit}>
-                  <div className="form-group">
-                    <label className="label">
-                      {isAr ? "صف خبرتك ومهاراتك" : "Describe your experience and skills"}
-                    </label>
-                    <textarea
-                      className="input"
-                      value={assessmentData.description}
-                      onChange={(e) => setAssessmentData({ ...assessmentData, description: e.target.value })}
-                      rows={4}
-                      required
-                      placeholder={isAr
-                        ? "مثال: أستخدم Python منذ سنتين في تحليل البيانات وأعمل مع pandas وnumpy..."
-                        : "e.g., I have been using Python for 2 years in data analysis, working with pandas and numpy..."}
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="label">
-                      {isAr ? "سنوات الخبرة" : "Years of Experience"}
-                    </label>
-                    <input
-                      type="number"
-                      className="input"
-                      value={assessmentData.experience_years}
-                      onChange={(e) => setAssessmentData({ ...assessmentData, experience_years: e.target.value })}
-                      min="0"
-                      max="50"
-                      step="0.5"
-                      placeholder="2"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label className="label">
-                      {isAr ? "مشاريع بارزة (اختياري)" : "Notable Projects (optional)"}
-                    </label>
-                    <textarea
-                      className="input"
-                      value={assessmentData.projects}
-                      onChange={(e) => setAssessmentData({ ...assessmentData, projects: e.target.value })}
-                      rows={3}
-                      placeholder={isAr
-                        ? "اذكر أي مشاريع قمت بها..."
-                        : "Mention any projects you have worked on..."}
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    style={{ width: "100%" }}
-                    disabled={assessing}
-                  >
-                    {assessing
-                      ? (isAr ? "جاري التقييم..." : "Assessing...")
-                      : (isAr ? "🤖 ابدأ التقييم" : "🤖 Start Assessment")}
-                  </button>
-                </form>
-              </>
+              </div>
             )}
           </div>
         </div>
