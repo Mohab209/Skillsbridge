@@ -25,11 +25,11 @@ const Navbar = () => {
               <Link to="/chat" className={isActive("/chat")}>{t("chat")}</Link>
               
               <button onClick={toggleTheme} className="theme-toggle" title="Toggle Theme">
-                {theme === "light" ? "??" : "??"}
+                {theme === "light" ? "🌙" : "☀️"}
               </button>
               
               <button onClick={toggleLanguage} className="lang-toggle" title="Toggle Language">
-                {language === "ar" ? "EN" : "????"}
+                {language === "ar" ? "EN" : "عربي"}
               </button>
               
               <button onClick={logout} className="btn btn-secondary" style={{ padding: "0.5rem 1rem" }}>
@@ -39,10 +39,10 @@ const Navbar = () => {
           ) : (
             <>
               <button onClick={toggleTheme} className="theme-toggle">
-                {theme === "light" ? "??" : "??"}
+                {theme === "light" ? "🌙" : "☀️"}
               </button>
               <button onClick={toggleLanguage} className="lang-toggle">
-                {language === "ar" ? "EN" : "????"}
+                {language === "ar" ? "EN" : "عربي"}
               </button>
               <Link to="/login" className="btn btn-secondary" style={{ padding: "0.5rem 1rem" }}>
                 {t("login")}

@@ -62,7 +62,7 @@ const Skills = () => {
       expert: "danger"
     };
     const color = levelMap[level?.toLowerCase()] || "secondary";
-    return <span className={'badge badge-' + color}>{t(level?.toLowerCase() || "intermediate")}</span>;
+    return <span className={"badge badge-" + color}>{t(level?.toLowerCase() || "intermediate")}</span>;
   };
 
   return (
@@ -70,7 +70,7 @@ const Skills = () => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
         <h1 style={{ fontSize: "2rem" }}>{t("skills")}</h1>
         <button onClick={() => setShowForm(!showForm)} className="btn btn-primary">
-          {showForm ? "?" : "+ " + t("addSkill")}
+          {showForm ? "" : "+ " + t("addSkill")}
         </button>
       </div>
 
@@ -123,7 +123,7 @@ const Skills = () => {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "1.5rem" }}>
         {skills.map((skill) => (
           <div key={skill.id} className="card">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", marginBottom: "1rem", gap: "0.5rem" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "start", marginBottom: "1rem", gap: "0.5rem", flexWrap: "wrap" }}>
               <h3 style={{ fontSize: "1.25rem", flex: 1 }}>{skill.skill_name}</h3>
               {getTypeBadge(skill.type)}
             </div>

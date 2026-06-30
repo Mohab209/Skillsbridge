@@ -75,33 +75,30 @@ const Matches = () => {
                 </div>
               </div>
 
-              {/* I Can Teach Section */}
               <div style={{ marginBottom: "1rem", padding: "1rem", backgroundColor: "rgba(16, 185, 129, 0.1)", borderRadius: "0.5rem", borderLeft: "4px solid var(--success-color)" }}>
                 <p style={{ fontSize: "0.875rem", color: "var(--success-color)", fontWeight: "600", marginBottom: "0.5rem" }}>
-                  ? {t("canTeach")}:
+                  ✓ {t("canTeach")}:
                 </p>
                 {match.i_can_teach.map((item, i) => (
                   <div key={i} style={{ fontSize: "0.9rem", marginBottom: "0.25rem" }}>
-                    <strong>{item.my_skill}</strong> ? {item.their_want}
+                    <strong>{item.my_skill}</strong> → {item.their_want}
                     <span style={{ color: "var(--text-secondary)", fontSize: "0.75rem" }}> ({item.similarity}%)</span>
                   </div>
                 ))}
               </div>
 
-              {/* They Can Teach Section */}
               <div style={{ marginBottom: "1rem", padding: "1rem", backgroundColor: "rgba(99, 102, 241, 0.1)", borderRadius: "0.5rem", borderLeft: "4px solid var(--primary-color)" }}>
                 <p style={{ fontSize: "0.875rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "0.5rem" }}>
-                  ? {t("canLearn")}:
+                  ✓ {t("canLearn")}:
                 </p>
                 {match.they_can_teach.map((item, i) => (
                   <div key={i} style={{ fontSize: "0.9rem", marginBottom: "0.25rem" }}>
-                    <strong>{item.their_skill}</strong> ? {item.my_want}
+                    <strong>{item.their_skill}</strong> → {item.my_want}
                     <span style={{ color: "var(--text-secondary)", fontSize: "0.75rem" }}> ({item.similarity}%)</span>
                   </div>
                 ))}
               </div>
 
-              {/* Overall Score */}
               <div style={{ marginBottom: "1rem" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.25rem" }}>
                   <span style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>{t("matchScore")}</span>
