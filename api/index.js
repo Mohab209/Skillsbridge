@@ -54,6 +54,24 @@ const authenticateToken = (req, res, next) => {
   }
 };
 
+// Skill similarity function
+const calculateSimilarity = (skill1, skill2) => {
+  const s1 = skill1.toLowerCase().trim();
+  const s2 = skill2.toLowerCase().trim();
+  
+  if (s1 === s2) return 100;
+  if (s1.includes(s2) || s2.includes(s1)) return 85;
+  
+  const words1 = s1.split(/[\s]+/);
+  const words2 = s2.split(/[\s]+/);
+  const common = words1.filter(w => words2.includes(w));
+  if (common.length > 0) {
+    return Math.round((common.length / Math.max(words1.length, words2.length)) * 100);
+  }
+  
+  return 0;
+};
+
 app.get("/api/health", async (req, res) => {
   try {
     await db.query("SELECT 1");
@@ -73,7 +91,8 @@ app.post("/api/auth/register", async (req, res) => {
     if (!email || !password || !name) {
       return res.status(400).json({ message: "All fields are required" });
     }
-    const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
+    const selectQuery = "SELECT User_ID FROM users WHERE Email = ?";
+    const [existing] = await db.query(selectQuery, [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
     
     const hashedPassword = await hashPassword(password);
@@ -188,55 +207,93 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
+// BIDIRECTIONAL SKILL EXCHANGE MATCHING
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
-    const query1 = "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
-    const [userSkills] = await db.query(query1, [req.userId]);
+    // 1. Get current user's HAS skills
+    const hasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
+    const [myHasSkills] = await db.query(hasQuery, [req.userId]);
     
-    if (userSkills.length === 0) return res.json({ success: true, matches: [] });
+    // 2. Get current user's WANTS skills
+    const wantsQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'";
+    const [myWantsSkills] = await db.query(wantsQuery, [req.userId]);
     
-    const query2 = "SELECT u.User_ID, u.Name, u.Email, s.Skill_Name as wanted_skill, us.level as wanted_level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND us.Type = 'WANTS'";
-    const [allWants] = await db.query(query2, [req.userId]);
+    if (myHasSkills.length === 0 || myWantsSkills.length === 0) {
+      return res.json({ 
+        success: true, 
+        matches: [],
+        message: "You need both HAS and WANTS skills to find matches"
+      });
+    }
     
-    if (allWants.length === 0) return res.json({ success: true, matches: [] });
+    // 3. Get all other users with their skills
+    const allUsersQuery = "SELECT DISTINCT u.User_ID, u.Name, u.Email FROM users u WHERE u.User_ID != ?";
+    const [allUsers] = await db.query(allUsersQuery, [req.userId]);
     
-    const userSkillList = userSkills.map(s => s.Skill_Name.toLowerCase());
     const matches = [];
     
-    allWants.forEach(want => {
-      const wantSkill = want.wanted_skill.toLowerCase();
-      let maxScore = 0;
+    // 4. For each user, check bidirectional match
+    for (const otherUser of allUsers) {
+      // Get their HAS skills
+      const theirHasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
+      const [theirHasSkills] = await db.query(theirHasQuery, [otherUser.User_ID]);
       
-      userSkillList.forEach(userSkill => {
-        if (userSkill === wantSkill) {
-          maxScore = 100;
-        } else if (userSkill.includes(wantSkill) || wantSkill.includes(userSkill)) {
-          maxScore = Math.max(maxScore, 85);
-        } else {
-          const userWords = userSkill.split(/[\s]+/);
-          const wantWords = wantSkill.split(/[\s]+/);
-          const commonWords = userWords.filter(w => wantWords.includes(w));
-          if (commonWords.length > 0) {
-            const score = (commonWords.length / Math.max(userWords.length, wantWords.length)) * 100;
-            maxScore = Math.max(maxScore, score);
+      // Get their WANTS skills
+      const theirWantsQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'";
+      const [theirWantsSkills] = await db.query(theirWantsQuery, [otherUser.User_ID]);
+      
+      // Check: Do I have something they want?
+      let iCanTeach = [];
+      let teachScore = 0;
+      for (const mySkill of myHasSkills) {
+        for (const theirWant of theirWantsSkills) {
+          const similarity = calculateSimilarity(mySkill.Skill_Name, theirWant.Skill_Name);
+          if (similarity >= 60) {
+            iCanTeach.push({
+              my_skill: mySkill.Skill_Name,
+              their_want: theirWant.Skill_Name,
+              similarity: similarity
+            });
+            teachScore = Math.max(teachScore, similarity);
           }
         }
-      });
+      }
       
-      if (maxScore >= 50) {
+      // Check: Do they have something I want?
+      let theyCanTeach = [];
+      let learnScore = 0;
+      for (const theirSkill of theirHasSkills) {
+        for (const myWant of myWantsSkills) {
+          const similarity = calculateSimilarity(theirSkill.Skill_Name, myWant.Skill_Name);
+          if (similarity >= 60) {
+            theyCanTeach.push({
+              their_skill: theirSkill.Skill_Name,
+              my_want: myWant.Skill_Name,
+              similarity: similarity
+            });
+            learnScore = Math.max(learnScore, similarity);
+          }
+        }
+      }
+      
+      // BIDIRECTIONAL MATCH: Both conditions must be true
+      if (iCanTeach.length > 0 && theyCanTeach.length > 0) {
+        const overallScore = Math.round((teachScore + learnScore) / 2);
         matches.push({
-          id: want.User_ID,
-          name: want.Name,
-          email: want.Email,
-          skill_name: want.wanted_skill,
-          skill_level: want.wanted_level,
-          similarity_score: Math.round(maxScore),
-          match_reason: maxScore === 100 ? "Exact match" : maxScore === 85 ? "Partial match" : "Word overlap"
+          id: otherUser.User_ID,
+          name: otherUser.Name,
+          email: otherUser.Email,
+          i_can_teach: iCanTeach,
+          they_can_teach: theyCanTeach,
+          teach_score: teachScore,
+          learn_score: learnScore,
+          overall_score: overallScore
         });
       }
-    });
+    }
     
-    matches.sort((a, b) => b.similarity_score - a.similarity_score);
+    // Sort by overall score
+    matches.sort((a, b) => b.overall_score - a.overall_score);
     
     res.json({ success: true, matches: matches });
   } catch (error) {

@@ -1,34 +1,55 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.jsx";
+import { useTheme } from "../context/ThemeContext.jsx";
+import { useLanguage } from "../context/LanguageContext.jsx";
 
 const Navbar = () => {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { theme, toggleTheme } = useTheme();
+  const { language, toggleLanguage, t } = useLanguage();
+  const location = useLocation();
 
-  const handleLogout = () => {
-    logout();
-    navigate("/");
-  };
+  const isActive = (path) => location.pathname === path ? "active" : "";
 
   return (
-    <nav style={{ backgroundColor: "white", boxShadow: "var(--shadow)", padding: "1rem 0", position: "sticky", top: 0, zIndex: 100 }}>
-      <div className="container" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <Link to="/" style={{ fontSize: "1.5rem", fontWeight: "bold", color: "var(--primary-color)", textDecoration: "none" }}>
-          SkillsBridge
-        </Link>
-        <div style={{ display: "flex", gap: "1rem", alignItems: "center" }}>
+    <nav className="navbar">
+      <div className="navbar-content">
+        <Link to="/" className="navbar-brand">SkillsBridge</Link>
+        
+        <div className="navbar-links">
           {user ? (
             <>
-              <Link to="/dashboard" className="btn btn-secondary">Dashboard</Link>
-              <Link to="/skills" className="btn btn-secondary">Skills</Link>
-              <Link to="/matches" className="btn btn-secondary">Matches</Link>
-              <Link to="/chat" className="btn btn-secondary">Chat</Link>
-              <button onClick={handleLogout} className="btn btn-primary">Logout</button>
+              <Link to="/" className={isActive("/")}>{t("home")}</Link>
+              <Link to="/skills" className={isActive("/skills")}>{t("skills")}</Link>
+              <Link to="/matches" className={isActive("/matches")}>{t("matches")}</Link>
+              <Link to="/chat" className={isActive("/chat")}>{t("chat")}</Link>
+              
+              <button onClick={toggleTheme} className="theme-toggle" title="Toggle Theme">
+                {theme === "light" ? "??" : "??"}
+              </button>
+              
+              <button onClick={toggleLanguage} className="lang-toggle" title="Toggle Language">
+                {language === "ar" ? "EN" : "????"}
+              </button>
+              
+              <button onClick={logout} className="btn btn-secondary" style={{ padding: "0.5rem 1rem" }}>
+                {t("logout")}
+              </button>
             </>
           ) : (
             <>
-              <Link to="/login" className="btn btn-secondary">Login</Link>
-              <Link to="/signup" className="btn btn-primary">Sign Up</Link>
+              <button onClick={toggleTheme} className="theme-toggle">
+                {theme === "light" ? "??" : "??"}
+              </button>
+              <button onClick={toggleLanguage} className="lang-toggle">
+                {language === "ar" ? "EN" : "????"}
+              </button>
+              <Link to="/login" className="btn btn-secondary" style={{ padding: "0.5rem 1rem" }}>
+                {t("login")}
+              </Link>
+              <Link to="/signup" className="btn btn-primary" style={{ padding: "0.5rem 1rem" }}>
+                {t("signup")}
+              </Link>
             </>
           )}
         </div>
