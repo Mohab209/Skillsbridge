@@ -22,6 +22,7 @@ const Skills = () => {
   const [loading, setLoading] = useState(false);
   const [cheatWarning, setCheatWarning] = useState(null);
   const [pasteCount, setPasteCount] = useState(0);
+  const [skillSaved, setSkillSaved] = useState(false);
   
   const answerRef = useRef(null);
   const { t, language } = useLanguage();
@@ -31,16 +32,18 @@ const Skills = () => {
     fetchSkills();
   }, []);
 
-  // Anti-cheat: Detect tab switch
+  // Anti-cheat: Detect tab switch - APPLIES FROM STEP 1
   useEffect(() => {
-    if (quizStep === 2) {
+    if (quizStep >= 1 && quizStep < 3) {
       const handleVisibilityChange = () => {
         if (document.hidden) {
+          console.log("Tab switch detected!");
           handleCheatDetected("tab_switch");
         }
       };
       
       const handleBlur = () => {
+        console.log("Window blur detected!");
         handleCheatDetected("window_blur");
       };
       
@@ -54,38 +57,39 @@ const Skills = () => {
     }
   }, [quizStep]);
 
-  // Anti-cheat: Detect paste
+  // Anti-cheat: Detect paste - APPLIES FROM STEP 1
   useEffect(() => {
-    if (quizStep === 2 && answerRef.current) {
-      const textarea = answerRef.current;
-      
+    if (quizStep >= 1 && quizStep < 3) {
       const handlePaste = (e) => {
-        e.preventDefault();
-        const newCount = pasteCount + 1;
-        setPasteCount(newCount);
-        
-        if (newCount >= 2) {
-          handleCheatDetected("paste");
-          return;
+        const target = e.target;
+        if (target.tagName === "TEXTAREA" || target.tagName === "INPUT") {
+          e.preventDefault();
+          const newCount = pasteCount + 1;
+          setPasteCount(newCount);
+          
+          if (newCount >= 2) {
+            handleCheatDetected("paste");
+            return;
+          }
+          
+          // Insert plain text only (strip formatting)
+          const text = (e.clipboardData || window.clipboardData).getData("text");
+          const start = target.selectionStart;
+          const end = target.selectionEnd;
+          const value = target.value;
+          target.value = value.substring(0, start) + text + value.substring(end);
+          target.selectionStart = target.selectionEnd = start + text.length;
+          
+          setCheatWarning(isAr 
+            ? "تحذير: تم كشف لصق نص. اللصق مرة أخرى سيلغي الامتحان." 
+            : "Warning: Paste detected. Pasting again will cancel the exam.");
+          
+          setTimeout(() => setCheatWarning(null), 5000);
         }
-        
-        // Insert plain text only (strip formatting)
-        const text = (e.clipboardData || window.clipboardData).getData("text");
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const value = textarea.value;
-        textarea.value = value.substring(0, start) + text + value.substring(end);
-        textarea.selectionStart = textarea.selectionEnd = start + text.length;
-        
-        setCheatWarning(isAr 
-          ? "تحذير: تم كشف لصق نص. اللصق مرة أخرى سيلغي الامتحان." 
-          : "Warning: Paste detected. Pasting again will cancel the exam.");
-        
-        setTimeout(() => setCheatWarning(null), 3000);
       };
       
-      textarea.addEventListener("paste", handlePaste);
-      return () => textarea.removeEventListener("paste", handlePaste);
+      document.addEventListener("paste", handlePaste);
+      return () => document.removeEventListener("paste", handlePaste);
     }
   }, [quizStep, pasteCount]);
 
@@ -96,6 +100,8 @@ const Skills = () => {
     setQuizStep(0);
     setAnswer("");
     setCurrentQuestion(null);
+    setQuizResult(null);
+    setSkillSaved(false);
     alert(isAr 
       ? "تم إلغاء الامتحان! تم كشف محاولة غش (تبديل التاب أو لصق نص). ابدأ من جديد." 
       : "Exam cancelled! Cheat attempt detected (tab switch or paste). Start over.");
@@ -104,6 +110,7 @@ const Skills = () => {
   const fetchSkills = async () => {
     try {
       const response = await api.get("/user-skills");
+      console.log("Fetched skills:", response.data.skills);
       setSkills(response.data.skills || []);
     } catch (error) {
       console.error("Failed to fetch skills:", error);
@@ -125,11 +132,13 @@ const Skills = () => {
     setLoading(true);
     
     try {
+      console.log("Generating question for:", formData.skill_name);
       const response = await api.post("/assessment/question", {
         skill_name: formData.skill_name,
         ...descriptionData
       });
       
+      console.log("Question generated:", response.data.question);
       setCurrentQuestion(response.data.question);
       setQuizStep(2);
       setPasteCount(0);
@@ -155,6 +164,7 @@ const Skills = () => {
     setLoading(true);
     
     try {
+      console.log("Submitting answer for evaluation");
       const response = await api.post("/assessment/evaluate", {
         skill_name: formData.skill_name,
         ...descriptionData,
@@ -162,23 +172,20 @@ const Skills = () => {
         answer: answer
       });
       
+      console.log("Evaluation result:", response.data.evaluation);
+      
       const evaluation = response.data.evaluation;
       setQuizResult(evaluation);
       setQuizStep(3);
       
-      // Save skill with determined level after showing result
-      setTimeout(async () => {
-        try {
-          await addSkillToDatabase(evaluation.level);
-          resetQuiz();
-        } catch (error) {
-          console.error("Failed to save skill:", error);
-        }
-      }, 3000);
+      // Save skill with determined level
+      console.log("Saving skill with level:", evaluation.level);
+      await addSkillToDatabase(evaluation.level);
+      setSkillSaved(true);
       
     } catch (error) {
       console.error("Evaluation failed:", error);
-      alert(isAr ? "فشل التقييم" : "Evaluation failed");
+      alert(isAr ? "فشل التقييم: " + error.message : "Evaluation failed: " + error.message);
     } finally {
       setLoading(false);
     }
@@ -192,10 +199,15 @@ const Skills = () => {
         skill_level: level
       };
       
-      await api.post("/user-skills", payload);
+      console.log("Adding skill to database:", payload);
+      const response = await api.post("/user-skills", payload);
+      console.log("Skill added successfully:", response.data);
+      
       setShowForm(false);
       setFormData({ skill_name: "", type: "HAS" });
       await fetchSkills();
+      
+      return response.data;
     } catch (error) {
       console.error("Failed to add skill:", error);
       throw error;
@@ -203,6 +215,7 @@ const Skills = () => {
   };
 
   const resetQuiz = () => {
+    console.log("Resetting quiz");
     setQuizStep(0);
     setDescriptionData({ description: "", experience_years: "" });
     setCurrentQuestion(null);
@@ -210,6 +223,9 @@ const Skills = () => {
     setQuizResult(null);
     setCheatWarning(null);
     setPasteCount(0);
+    setSkillSaved(false);
+    setShowForm(false);
+    setFormData({ skill_name: "", type: "HAS" });
   };
 
   const handleDelete = async (id) => {
@@ -230,7 +246,12 @@ const Skills = () => {
   };
 
   const getLevelBadge = (level) => {
-    if (!level) return null;
+    console.log("getLevelBadge called with:", level);
+    if (!level) {
+      console.log("No level to display");
+      return null;
+    }
+    
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
@@ -245,7 +266,7 @@ const Skills = () => {
     const colors = {
       beginner: "#3b82f6",
       intermediate: "#f59e0b",
-      advanced: "10b981",
+      advanced: "#10b981",
       expert: "#ef4444"
     };
     return colors[level] || "#6b7280";
@@ -290,7 +311,7 @@ const Skills = () => {
             {formData.type === "HAS" && (
               <div style={{ padding: "1rem", backgroundColor: "rgba(99, 102, 241, 0.1)", borderRadius: "0.5rem", marginBottom: "1rem", borderLeft: "4px solid var(--primary-color)" }}>
                 <p style={{ fontSize: "0.9rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "0.5rem" }}>
-                   {isAr ? "اختبار تقني مطلوب" : "Technical Quiz Required"}
+                  🎯 {isAr ? "اختبار تقني مطلوب" : "Technical Quiz Required"}
                 </p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
                   {isAr 
@@ -322,6 +343,9 @@ const Skills = () => {
 
             <div style={{ marginBottom: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
               {getLevelBadge(skill.skill_level)}
+              {!skill.skill_level && skill.type === "HAS" && (
+                <span className="badge badge-secondary">{isAr ? "في الانتظار" : "Pending"}</span>
+              )}
             </div>
 
             <button
@@ -392,9 +416,23 @@ const Skills = () => {
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
                   <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "📝 الخطوة 1: صف خبرتك" : " Step 1: Describe Your Experience"}
+                    {isAr ? "📝 الخطوة 1: صف خبرتك" : "📝 Step 1: Describe Your Experience"}
                   </h2>
-                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer" }}>✕</button>
+                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}>✕</button>
+                </div>
+
+                <div style={{
+                  padding: "0.75rem",
+                  backgroundColor: "rgba(239, 68, 68, 0.05)",
+                  borderRadius: "0.5rem",
+                  marginBottom: "1rem",
+                  fontSize: "0.85rem",
+                  color: "var(--danger-color)",
+                  border: "1px dashed var(--danger-color)"
+                }}>
+                  ⚠️ {isAr 
+                    ? "لا تقم بتبديل التاب أو لصق نص. الإجابة يجب أن تكون من كتابتك."
+                    : "Do not switch tabs or paste text. Answer must be in your own words."}
                 </div>
 
                 <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
@@ -447,9 +485,9 @@ const Skills = () => {
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
                   <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? " السؤال التقني" : "🎯 Technical Question"}
+                    {isAr ? "🎯 السؤال التقني" : "🎯 Technical Question"}
                   </h2>
-                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer" }}>✕</button>
+                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}>✕</button>
                 </div>
 
                 <div style={{
@@ -477,7 +515,7 @@ const Skills = () => {
                   color: "var(--danger-color)",
                   border: "1px dashed var(--danger-color)"
                 }}>
-                  ️ {isAr 
+                  ⚠️ {isAr 
                     ? "لا تقم بتبديل التاب أو لصق نص. الإجابة يجب أن تكون من كتابتك."
                     : "Do not switch tabs or paste text. Answer must be in your own words."}
                 </div>
@@ -517,22 +555,26 @@ const Skills = () => {
               </>
             )}
 
-            {/* Step 3: Result */}
+            {/* Step 3: Result - NO AUTO CLOSE */}
             {quizStep === 3 && quizResult && (
-              <div style={{ textAlign: "center", padding: "1rem" }}>
-                <div style={{ fontSize: "4rem", marginBottom: "1rem" }}>
-                  {quizResult.correct ? "✅" : "️"}
+              <>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
+                  <h2 style={{ fontSize: "1.5rem" }}>
+                    {isAr ? "✅ تم التقييم!" : "✅ Assessment Complete!"}
+                  </h2>
                 </div>
-                <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
-                  {isAr ? "تم التقييم!" : "Assessment Complete!"}
-                </h2>
-                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>{formData.skill_name}</p>
+
+                <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
+                  <p style={{ fontSize: "1.1rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>{formData.skill_name}</p>
+                </div>
 
                 <div style={{
                   padding: "1.5rem",
-                  backgroundColor: "var(--bg-tertiary)",
+                  backgroundColor: getLevelColor(quizResult.level) + "20",
                   borderRadius: "0.5rem",
-                  marginBottom: "1rem"
+                  marginBottom: "1rem",
+                  border: "2px solid " + getLevelColor(quizResult.level),
+                  textAlign: "center"
                 }}>
                   <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
                     {isAr ? "مستواك المحدد" : "Your Determined Level"}
@@ -552,7 +594,7 @@ const Skills = () => {
                     {t(quizResult.level)}
                   </span>
                   <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                    {isAr ? "النتيجة" : "Score"}: {quizResult.score}/100
+                    {isAr ? "النتيجة" : "Score"}: <strong>{quizResult.score}/100</strong>
                   </p>
                 </div>
 
@@ -567,7 +609,7 @@ const Skills = () => {
                     <p style={{ fontSize: "0.85rem", fontWeight: "600", marginBottom: "0.5rem" }}>
                       {isAr ? "ملاحظات التقييم" : "Feedback"}:
                     </p>
-                    <p style={{ fontSize: "0.9rem" }}>{quizResult.feedback}</p>
+                    <p style={{ fontSize: "0.9rem", lineHeight: "1.6" }}>{quizResult.feedback}</p>
                   </div>
                 )}
 
@@ -576,20 +618,50 @@ const Skills = () => {
                     padding: "1rem",
                     backgroundColor: "var(--bg-tertiary)",
                     borderRadius: "0.5rem",
-                    marginBottom: "1rem",
+                    marginBottom: "1.5rem",
                     textAlign: "left"
                   }}>
                     <p style={{ fontSize: "0.85rem", fontWeight: "600", marginBottom: "0.5rem" }}>
                       {isAr ? "التبرير" : "Justification"}:
                     </p>
-                    <p style={{ fontSize: "0.9rem" }}>{quizResult.justification}</p>
+                    <p style={{ fontSize: "0.9rem", lineHeight: "1.6" }}>{quizResult.justification}</p>
                   </div>
                 )}
 
-                <p style={{ color: "var(--success-color)", fontWeight: "600" }}>
-                  {isAr ? "✓ جاري حفظ المهارة..." : "✓ Saving skill..."}
-                </p>
-              </div>
+                {skillSaved ? (
+                  <div style={{
+                    padding: "1rem",
+                    backgroundColor: "rgba(16, 185, 129, 0.1)",
+                    borderRadius: "0.5rem",
+                    marginBottom: "1rem",
+                    textAlign: "center",
+                    color: "var(--success-color)",
+                    fontWeight: "600"
+                  }}>
+                    ✓ {isAr ? "تم حفظ المهارة بنجاح!" : "Skill saved successfully!"}
+                  </div>
+                ) : (
+                  <div style={{
+                    padding: "1rem",
+                    backgroundColor: "rgba(245, 158, 11, 0.1)",
+                    borderRadius: "0.5rem",
+                    marginBottom: "1rem",
+                    textAlign: "center",
+                    color: "var(--warning-color)",
+                    fontWeight: "600"
+                  }}>
+                    ⏳ {isAr ? "جاري حفظ المهارة..." : "Saving skill..."}
+                  </div>
+                )}
+
+                <button
+                  onClick={resetQuiz}
+                  className="btn btn-primary"
+                  style={{ width: "100%" }}
+                >
+                  {isAr ? "إغلاق" : "Close"}
+                </button>
+              </>
             )}
           </div>
         </div>
