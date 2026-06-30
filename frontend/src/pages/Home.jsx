@@ -9,28 +9,61 @@ const Home = () => {
   const { t, language } = useLanguage();
   const [stats, setStats] = useState({ skills: 0, matches: 0, conversations: 0 });
   const [recentSkills, setRecentSkills] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
+    console.log("Home component - User:", user);
+    
     if (user) {
       fetchDashboardData();
+    } else {
+      setLoading(false);
     }
   }, [user]);
 
   const fetchDashboardData = async () => {
     try {
+      setLoading(true);
+      setError(null);
+      console.log("Fetching dashboard data...");
+      
       const [skillsRes, matchesRes, convRes] = await Promise.all([
         api.get("/user-skills"),
         api.get("/match"),
         api.get("/chat/conversations")
       ]);
-      setStats({
-        skills: skillsRes.data.skills?.length || 0,
-        matches: matchesRes.data.matches?.length || 0,
-        conversations: convRes.data.conversations?.length || 0
+      
+      console.log("API Responses:", {
+        skills: skillsRes.data,
+        matches: matchesRes.data,
+        conversations: convRes.data
       });
-      setRecentSkills(skillsRes.data.skills?.slice(0, 3) || []);
-    } catch (error) {
-      console.error("Failed to fetch dashboard data:", error);
+      
+      const skillsData = skillsRes.data.skills || [];
+      const matchesData = matchesRes.data.matches || [];
+      const convData = convRes.data.conversations || [];
+      
+      console.log("Setting stats:", {
+        skills: skillsData.length,
+        matches: matchesData.length,
+        conversations: convData.length
+      });
+      
+      setStats({
+        skills: skillsData.length,
+        matches: matchesData.length,
+        conversations: convData.length
+      });
+      setRecentSkills(skillsData.slice(0, 3));
+      
+      console.log("Recent skills:", skillsData.slice(0, 3));
+    } catch (err) {
+      console.error("Failed to fetch dashboard data:", err);
+      setError(err.message);
+    } finally {
+      setLoading(false);
+      console.log("Loading complete");
     }
   };
 
@@ -101,7 +134,7 @@ const Home = () => {
             </div>
             
             <div className="feature-card animate-on-scroll delay-2">
-              <div className="feature-icon">🤝</div>
+              <div className="feature-icon"></div>
               <h3>{language === "ar" ? "اكتشف التطابقات" : "Discover Matches"}</h3>
               <p>{language === "ar" ? "نظامنا الذكي يجد أشخاصاً يمكنهم تعليمك ما تريد وتتعلم منهم ما يتقنونه" : "Our smart system finds people who can teach you what you want and learn from what they master"}</p>
             </div>
@@ -132,7 +165,32 @@ const Home = () => {
     );
   }
 
+  // Loading state
+  if (loading) {
+    return (
+      <div className="dashboard-page" style={{ textAlign: "center", padding: "4rem 2rem" }}>
+        <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>⏳</div>
+        <p style={{ fontSize: "1.2rem", color: "var(--text-secondary)" }}>{t("loading")}</p>
+      </div>
+    );
+  }
+
+  // Error state
+  if (error) {
+    return (
+      <div className="dashboard-page" style={{ textAlign: "center", padding: "4rem 2rem" }}>
+        <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>❌</div>
+        <p style={{ fontSize: "1.2rem", color: "var(--danger-color)" }}>Error: {error}</p>
+        <button onClick={fetchDashboardData} className="btn btn-primary" style={{ marginTop: "1rem" }}>
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   // Dashboard (مسجل دخول)
+  console.log("Rendering dashboard with stats:", stats, "recentSkills:", recentSkills);
+  
   return (
     <div className="dashboard-page">
       <div className="dashboard-header animate-fade-in-up">
@@ -213,7 +271,7 @@ const Home = () => {
               <span>{t("addSkill")}</span>
             </Link>
             <Link to="/matches" className="action-card">
-              <span className="action-icon"></span>
+              <span className="action-icon">🤝</span>
               <span>{t("matches")}</span>
             </Link>
             <Link to="/chat" className="action-card">
