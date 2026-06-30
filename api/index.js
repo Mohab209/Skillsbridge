@@ -294,53 +294,54 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
       return res.status(400).json({ message: "Skill name required" });
     }
     
-    const prompt = `Create a technical assessment quiz for the skill: ${skill_name}
+    const prompt = `Create a technical assessment quiz for: ${skill_name}
 
-Generate 4 questions of different types:
-1. MULTIPLE CHOICE (MCQ): 4 options (A, B, C, D), one correct
-2. TRUE/FALSE: A statement that is true or false
-3. CODE/TECHNICAL: Practical question (if applicable)
-4. ESSAY: Open-ended detailed explanation
+Generate 4 CLEAR and UNAMBIGUOUS questions:
 
-For each question provide:
-- type: "mcq", "truefalse", "code", or "essay"
-- question: the question text
-- For MCQ: options array ["A) ...", "B) ...", "C) ...", "D) ..."] and correct_answer (A/B/C/D)
-- For True/False: correct_answer (true or false)
-- For Code: expected_approach (what a correct answer includes)
-- For Essay: key_points array
-- topic: what this tests
-- difficulty: "beginner" | "intermediate" | "advanced"
+1. MCQ: A clear question with 4 options where only ONE is obviously correct
+2. TRUE/FALSE: A statement that is clearly true or false (no ambiguity)
+3. CODE/TECHNICAL: A practical question about real usage
+4. ESSAY: An open-ended question about challenges/best practices
 
-Respond with JSON only (no markdown):
+IMPORTANT:
+- Questions must be clear and have OBVIOUS correct answers
+- The correct answer must be indisputable
+- Avoid tricky or ambiguous questions
+- For MCQ, the correct option should be clearly the best answer
+
+Respond with JSON only:
 {
   "questions": [
     {
       "type": "mcq",
-      "question": "...",
+      "question": "clear question text",
       "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
       "correct_answer": "B",
+      "explanation": "Why B is correct",
       "topic": "...",
       "difficulty": "beginner"
     },
     {
       "type": "truefalse",
-      "question": "...",
+      "question": "clear statement",
       "correct_answer": true,
+      "explanation": "Why this is true/false",
       "topic": "...",
       "difficulty": "intermediate"
     },
     {
       "type": "code",
-      "question": "...",
-      "expected_approach": "...",
+      "question": "practical scenario question",
+      "expected_approach": "what a good answer includes",
+      "explanation": "key points for evaluation",
       "topic": "...",
       "difficulty": "advanced"
     },
     {
       "type": "essay",
-      "question": "...",
-      "key_points": ["...", "..."],
+      "question": "open-ended question",
+      "key_points": ["point1", "point2"],
+      "explanation": "what should be covered",
       "topic": "...",
       "difficulty": "advanced"
     }
@@ -354,38 +355,47 @@ Respond with JSON only (no markdown):
       quizData = extractJSON(aiResponse);
     }
     
-    // Fallback quiz if AI fails
+    // Better fallback quiz with clear answers
     if (!quizData || !quizData.questions || quizData.questions.length === 0) {
       console.log("Using fallback quiz");
       quizData = {
         questions: [
           {
             type: "mcq",
-            question: "What is the primary purpose of " + skill_name + "?",
-            options: ["A) Data storage", "B) Problem solving in its domain", "C) Communication", "D) Entertainment"],
+            question: "Which of the following is the MAIN purpose of " + skill_name + "?",
+            options: [
+              "A) To replace all other tools completely",
+              "B) To solve specific problems in its domain efficiently",
+              "C) To make computers run faster",
+              "D) To replace human workers"
+            ],
             correct_answer: "B",
-            topic: "Core concepts",
+            explanation: skill_name + " is designed to solve specific problems in its domain efficiently, not to replace everything.",
+            topic: "Core Purpose",
             difficulty: "beginner"
           },
           {
             type: "truefalse",
-            question: skill_name + " is commonly used in production environments.",
+            question: skill_name + " requires understanding of its core concepts to be used effectively.",
             correct_answer: true,
-            topic: "Practical use",
+            explanation: "Like any professional tool, understanding core concepts is essential for effective use.",
+            topic: "Fundamentals",
             difficulty: "beginner"
           },
           {
             type: "code",
-            question: "Describe a practical scenario where you would use " + skill_name + " and explain your approach.",
-            expected_approach: "Should describe a real-world use case with clear steps",
-            topic: "Practical application",
+            question: "Describe a real-world project where you used " + skill_name + ". What was the goal and how did you approach it?",
+            expected_approach: "Should describe a specific project with clear goal, approach, and outcome",
+            explanation: "Look for: specific project, clear goal, logical approach, measurable outcome",
+            topic: "Practical Experience",
             difficulty: "intermediate"
           },
           {
             type: "essay",
-            question: "Explain the main challenges when working with " + skill_name + " and how to overcome them.",
-            key_points: ["Common challenges", "Best practices", "Solutions"],
-            topic: "Deep understanding",
+            question: "What are the most common mistakes beginners make with " + skill_name + " and how can they avoid them?",
+            key_points: ["Common beginner mistakes", "Why they happen", "How to avoid them", "Best practices"],
+            explanation: "Should demonstrate deep understanding of common pitfalls and solutions",
+            topic: "Best Practices",
             difficulty: "advanced"
           }
         ]
