@@ -476,37 +476,71 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
 });
 
 
-// Generate Technical Question for Assessment
-app.post("/api/assessment/question", authenticateToken, async (req, res) => {
+// Generate Technical Quiz with Multiple Question Types
+app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, description, experience_years } = req.body;
+    const { skill_name } = req.body;
     
-    console.log("Generating question for:", skill_name);
+    console.log("Generating quiz for:", skill_name);
     
     if (!skill_name) {
       return res.status(400).json({ message: "Skill name required" });
     }
     
-    const prompt = `You are a technical interviewer assessing a candidate for: ${skill_name}
+    const prompt = `You are creating a technical assessment quiz for: ${skill_name}
 
-Candidate's self-description: ${description || "Not provided"}
-Years of experience claimed: ${experience_years || "Not specified"}
+Generate a quiz with 4 questions of different types:
 
-Generate ONE technical question that:
-1. Tests PRACTICAL knowledge (not just definitions)
-2. Is appropriate for someone who claims ${experience_years || "some"} years of experience
-3. Requires understanding, not just memorization
-4. Can be answered in 2-4 sentences
-5. Has a clear correct answer that experts would agree on
+1. MULTIPLE CHOICE (MCQ): One question with 4 options (A, B, C, D) and one correct answer
+2. TRUE/FALSE: One statement that is either true or false
+3. CODE/TECHNICAL: A practical coding or technical question (if applicable to the skill)
+4. ESSAY: An open-ended question requiring detailed explanation
+
+For each question, provide:
+- type: "mcq", "truefalse", "code", or "essay"
+- question: the question text
+- For MCQ: options array and correct_answer (A/B/C/D)
+- For True/False: correct_answer (true/false)
+- For Code: expected_approach (what a correct answer should include)
+- For Essay: key_points (what should be mentioned)
 
 Respond with JSON only:
-{"question": "the question text", "topic": "what this tests", "difficulty": "beginner|intermediate|advanced"}
-
-Example for Python with 2 years experience:
-{"question": "Explain the difference between a list and a tuple in Python, and give a practical example of when you would use each one.", "topic": "Data structures", "difficulty": "intermediate"}
+{
+  "questions": [
+    {
+      "type": "mcq",
+      "question": "What is...",
+      "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
+      "correct_answer": "B",
+      "topic": "Core concepts",
+      "difficulty": "beginner"
+    },
+    {
+      "type": "truefalse",
+      "question": "Statement about...",
+      "correct_answer": true,
+      "topic": "Best practices",
+      "difficulty": "intermediate"
+    },
+    {
+      "type": "code",
+      "question": "Write code to...",
+      "expected_approach": "Should use X and handle Y",
+      "topic": "Practical application",
+      "difficulty": "advanced"
+    },
+    {
+      "type": "essay",
+      "question": "Explain how...",
+      "key_points": ["Point 1", "Point 2", "Point 3"],
+      "topic": "Deep understanding",
+      "difficulty": "expert"
+    }
+  ]
+}
 `;
 
-    let questionData = null;
+    let quizData = null;
     
     try {
       const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
@@ -526,65 +560,94 @@ Example for Python with 2 years experience:
       const text = data.choices[0].message.content.trim();
       const jsonMatch = text.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
-        questionData = JSON.parse(jsonMatch[0]);
+        quizData = JSON.parse(jsonMatch[0]);
       }
     } catch (aiError) {
-      console.error("Question generation failed:", aiError.message);
+      console.error("Quiz generation failed:", aiError.message);
     }
     
-    if (!questionData || !questionData.question) {
-      questionData = {
-        question: `Explain a practical example of how you have used ${skill_name} in a real project. What challenges did you face and how did you solve them?`,
-        topic: "Practical experience",
-        difficulty: "intermediate"
+    if (!quizData || !quizData.questions || quizData.questions.length === 0) {
+      quizData = {
+        questions: [
+          {
+            type: "mcq",
+            question: `What is the primary purpose of ${skill_name}?`,
+            options: ["A) Data storage", "B) Problem solving", "C) Communication", "D) All of the above"],
+            correct_answer: "B",
+            topic: "Core concepts",
+            difficulty: "beginner"
+          },
+          {
+            type: "truefalse",
+            question: `${skill_name} can be used in production environments.`,
+            correct_answer: true,
+            topic: "Practical use",
+            difficulty: "beginner"
+          },
+          {
+            type: "essay",
+            question: `Explain a practical use case for ${skill_name} and describe the main challenges you might face.`,
+            key_points: ["Real-world application", "Common challenges", "Solutions"],
+            topic: "Practical understanding",
+            difficulty: "intermediate"
+          }
+        ]
       };
     }
     
     res.json({
       success: true,
-      question: questionData
+      quiz: quizData
     });
   } catch (error) {
-    console.error("Question generation error:", error);
-    res.status(500).json({ message: "Failed to generate question", error: error.message });
+    console.error("Quiz generation error:", error);
+    res.status(500).json({ message: "Failed to generate quiz", error: error.message });
   }
 });
 
-// Evaluate Answer and Determine Level
-app.post("/api/assessment/evaluate", authenticateToken, async (req, res) => {
+// Evaluate Quiz Answers and Determine Level
+app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, description, experience_years, question, answer } = req.body;
+    const { skill_name, answers } = req.body;
     
-    console.log("Evaluating answer for:", skill_name);
+    console.log("Evaluating quiz for:", skill_name);
+    console.log("Answers received:", answers);
     
-    if (!skill_name || !answer) {
-      return res.status(400).json({ message: "Skill name and answer required" });
+    if (!skill_name || !answers || answers.length === 0) {
+      return res.status(400).json({ message: "Skill name and answers required" });
     }
     
-    const prompt = `You are a technical interviewer evaluating a candidate's answer.
+    // Build evaluation prompt
+    let questionsText = answers.map((a, i) => 
+      `Question ${i + 1} (${a.type}): ${a.question}
+Answer: ${a.answer || "No answer"}
+Correct: ${a.correct_answer || "N/A"}
+`
+    ).join("
+");
+    
+    const prompt = `You are evaluating a technical quiz for: ${skill_name}
 
-Skill being assessed: ${skill_name}
-Candidate's self-description: ${description || "Not provided"}
-Years of experience claimed: ${experience_years || "Not specified"}
+Here are the questions and answers:
 
-Question asked: ${question}
+${questionsText}
 
-Candidate's answer: ${answer}
+Evaluate the overall performance and determine the candidate's proficiency level.
 
-Evaluate the answer and determine the candidate's actual proficiency level. Consider:
-1. Technical accuracy of the answer
-2. Depth of understanding shown
-3. Whether the answer matches the claimed experience level
-4. Practical vs theoretical knowledge
+Scoring:
+- MCQ: 1 point if correct, 0 if wrong
+- True/False: 1 point if correct, 0 if wrong
+- Code: 0-2 points based on approach
+- Essay: 0-3 points based on depth and accuracy
 
 Levels:
-- beginner: Basic understanding, can explain concepts but not apply them
-- intermediate: Can work independently, understands practical applications
-- advanced: Deep understanding, can explain complex concepts and trade-offs
-- expert: Mastery level, can teach others and architect solutions
+- beginner (0-3 points): Basic understanding
+- intermediate (4-6 points): Can work independently
+- advanced (7-9 points): Deep understanding
+- expert (10+ points): Mastery level
 
 Respond with JSON only:
-{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "justification": "brief reason why", "feedback": "what was good/bad about the answer", "correct": true|false}
+{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "total_points": 0-13, "justification": "brief reason", "feedback": "overall feedback", "breakdown": [{"question": 1, "points": 2, "comment": "good/bad"}]}
 `;
 
     let evaluation = null;
@@ -617,9 +680,10 @@ Respond with JSON only:
       evaluation = {
         level: "beginner",
         score: 30,
-        justification: "Could not evaluate answer properly",
-        feedback: "Please try again with a more detailed answer",
-        correct: false
+        total_points: 2,
+        justification: "Could not evaluate properly",
+        feedback: "Please try again",
+        breakdown: []
       };
     }
     

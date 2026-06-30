@@ -11,17 +11,17 @@ const Skills = () => {
   });
   
   // Quiz state
-  const [quizStep, setQuizStep] = useState(0); // 0: hidden, 1: description, 2: question, 3: result
-  const [descriptionData, setDescriptionData] = useState({
-    description: "",
-    experience_years: ""
-  });
-  const [currentQuestion, setCurrentQuestion] = useState(null);
-  const [answer, setAnswer] = useState("");
-  const [quizResult, setQuizResult] = useState(null);
+  const [quizStep, setQuizStep] = useState(0); // 0: hidden, 1: quiz, 2: result
+  const [quizQuestions, setQuizQuestions] = useState([]);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState([]);
+  const [currentAnswer, setCurrentAnswer] = useState("");
+  const [mcqSelection, setMcqSelection] = useState("");
+  const [trueFalseSelection, setTrueFalseSelection] = useState("");
   const [loading, setLoading] = useState(false);
   const [cheatWarning, setCheatWarning] = useState(null);
   const [pasteCount, setPasteCount] = useState(0);
+  const [quizResult, setQuizResult] = useState(null);
   const [skillSaved, setSkillSaved] = useState(false);
   
   const answerRef = useRef(null);
@@ -32,18 +32,16 @@ const Skills = () => {
     fetchSkills();
   }, []);
 
-  // Anti-cheat: Detect tab switch - APPLIES FROM STEP 1
+  // Anti-cheat
   useEffect(() => {
-    if (quizStep >= 1 && quizStep < 3) {
+    if (quizStep >= 1) {
       const handleVisibilityChange = () => {
         if (document.hidden) {
-          console.log("Tab switch detected!");
           handleCheatDetected("tab_switch");
         }
       };
       
       const handleBlur = () => {
-        console.log("Window blur detected!");
         handleCheatDetected("window_blur");
       };
       
@@ -57,9 +55,8 @@ const Skills = () => {
     }
   }, [quizStep]);
 
-  // Anti-cheat: Detect paste - APPLIES FROM STEP 1
   useEffect(() => {
-    if (quizStep >= 1 && quizStep < 3) {
+    if (quizStep >= 1) {
       const handlePaste = (e) => {
         const target = e.target;
         if (target.tagName === "TEXTAREA" || target.tagName === "INPUT") {
@@ -72,7 +69,6 @@ const Skills = () => {
             return;
           }
           
-          // Insert plain text only (strip formatting)
           const text = (e.clipboardData || window.clipboardData).getData("text");
           const start = target.selectionStart;
           const end = target.selectionEnd;
@@ -98,13 +94,16 @@ const Skills = () => {
     setCheatWarning(null);
     setPasteCount(0);
     setQuizStep(0);
-    setAnswer("");
-    setCurrentQuestion(null);
+    setQuizQuestions([]);
+    setAnswers([]);
+    setCurrentAnswer("");
+    setMcqSelection("");
+    setTrueFalseSelection("");
     setQuizResult(null);
     setSkillSaved(false);
     alert(isAr 
-      ? "تم إلغاء الامتحان! تم كشف محاولة غش (تبديل التاب أو لصق نص). ابدأ من جديد." 
-      : "Exam cancelled! Cheat attempt detected (tab switch or paste). Start over.");
+      ? "تم إلغاء الامتحان! تم كشف محاولة غش." 
+      : "Exam cancelled! Cheat attempt detected.");
   };
 
   const fetchSkills = async () => {
@@ -123,60 +122,86 @@ const Skills = () => {
     if (formData.type === "WANTS") {
       addSkillToDatabase(null);
     } else {
-      setQuizStep(1);
+      startQuiz();
     }
   };
 
-  const handleDescriptionSubmit = async (e) => {
-    e.preventDefault();
+  const startQuiz = async () => {
     setLoading(true);
-    
     try {
-      console.log("Generating question for:", formData.skill_name);
-      const response = await api.post("/assessment/question", {
-        skill_name: formData.skill_name,
-        ...descriptionData
+      console.log("Starting quiz for:", formData.skill_name);
+      const response = await api.post("/assessment/questions", {
+        skill_name: formData.skill_name
       });
       
-      console.log("Question generated:", response.data.question);
-      setCurrentQuestion(response.data.question);
-      setQuizStep(2);
+      console.log("Quiz generated:", response.data.quiz);
+      setQuizQuestions(response.data.quiz.questions);
+      setAnswers([]);
+      setCurrentQuestionIndex(0);
+      setCurrentAnswer("");
+      setMcqSelection("");
+      setTrueFalseSelection("");
+      setQuizStep(1);
       setPasteCount(0);
-      setAnswer("");
     } catch (error) {
-      console.error("Failed to generate question:", error);
-      alert(isAr ? "فشل توليد السؤال" : "Failed to generate question");
+      console.error("Failed to generate quiz:", error);
+      alert(isAr ? "فشل توليد الاختبار" : "Failed to generate quiz");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAnswerSubmit = async (e) => {
-    e.preventDefault();
+  const handleNextQuestion = () => {
+    // Save current answer
+    const currentQ = quizQuestions[currentQuestionIndex];
+    let answerValue = currentAnswer;
+    let isCorrect = false;
     
-    if (answer.trim().length < 20) {
-      alert(isAr 
-        ? "الإجابة قصيرة جداً. اكتب إجابة مفصلة (20 حرف على الأقل)." 
-        : "Answer too short. Write a detailed answer (at least 20 characters).");
-      return;
+    if (currentQ.type === "mcq") {
+      answerValue = mcqSelection;
+      isCorrect = mcqSelection === currentQ.correct_answer;
+    } else if (currentQ.type === "truefalse") {
+      answerValue = trueFalseSelection;
+      isCorrect = trueFalseSelection === String(currentQ.correct_answer);
     }
     
-    setLoading(true);
+    const newAnswer = {
+      type: currentQ.type,
+      question: currentQ.question,
+      answer: answerValue,
+      correct_answer: currentQ.correct_answer,
+      is_correct: isCorrect
+    };
     
+    const newAnswers = [...answers, newAnswer];
+    setAnswers(newAnswers);
+    
+    // Move to next question or finish
+    if (currentQuestionIndex < quizQuestions.length - 1) {
+      setCurrentQuestionIndex(currentQuestionIndex + 1);
+      setCurrentAnswer("");
+      setMcqSelection("");
+      setTrueFalseSelection("");
+    } else {
+      // Quiz finished, evaluate
+      evaluateQuiz(newAnswers);
+    }
+  };
+
+  const evaluateQuiz = async (finalAnswers) => {
+    setLoading(true);
     try {
-      console.log("Submitting answer for evaluation");
-      const response = await api.post("/assessment/evaluate", {
+      console.log("Evaluating quiz with answers:", finalAnswers);
+      const response = await api.post("/assessment/evaluate-quiz", {
         skill_name: formData.skill_name,
-        ...descriptionData,
-        question: currentQuestion.question,
-        answer: answer
+        answers: finalAnswers
       });
       
       console.log("Evaluation result:", response.data.evaluation);
       
       const evaluation = response.data.evaluation;
       setQuizResult(evaluation);
-      setQuizStep(3);
+      setQuizStep(2);
       
       // Save skill with determined level
       console.log("Saving skill with level:", evaluation.level);
@@ -217,9 +242,12 @@ const Skills = () => {
   const resetQuiz = () => {
     console.log("Resetting quiz");
     setQuizStep(0);
-    setDescriptionData({ description: "", experience_years: "" });
-    setCurrentQuestion(null);
-    setAnswer("");
+    setQuizQuestions([]);
+    setAnswers([]);
+    setCurrentQuestionIndex(0);
+    setCurrentAnswer("");
+    setMcqSelection("");
+    setTrueFalseSelection("");
     setQuizResult(null);
     setCheatWarning(null);
     setPasteCount(0);
@@ -272,12 +300,24 @@ const Skills = () => {
     return colors[level] || "#6b7280";
   };
 
+  const getQuestionTypeLabel = (type) => {
+    const labels = {
+      mcq: isAr ? "اختيار من متعدد" : "Multiple Choice",
+      truefalse: isAr ? "صح أم خطأ" : "True/False",
+      code: isAr ? "سؤال تقني" : "Technical Question",
+      essay: isAr ? "سؤال مقالي" : "Essay Question"
+    };
+    return labels[type] || type;
+  };
+
+  const currentQuestion = quizQuestions[currentQuestionIndex];
+
   return (
     <div className="container" style={{ padding: "2rem 1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
         <h1 style={{ fontSize: "2rem" }}>{t("skills")}</h1>
         <button onClick={() => setShowForm(!showForm)} className="btn btn-primary">
-          {showForm ? "✕" : "+ " + t("addSkill")}
+          {showForm ? "" : "+ " + t("addSkill")}
         </button>
       </div>
 
@@ -315,8 +355,8 @@ const Skills = () => {
                 </p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
                   {isAr 
-                    ? "سيتم اختبارك بسؤال تقني لتحديد مستواك الحقيقي"
-                    : "You will be tested with a technical question to determine your actual level"}
+                    ? "سيتم اختبارك بأسئلة تقنية متنوعة لتحديد مستواك الحقيقي"
+                    : "You will be tested with various technical questions to determine your actual level"}
                 </p>
                 <p style={{ fontSize: "0.8rem", color: "var(--danger-color)" }}>
                   ⚠️ {isAr 
@@ -327,7 +367,7 @@ const Skills = () => {
             )}
 
             <button type="submit" className="btn btn-primary">
-              {isAr ? "متابعة" : "Continue"}
+              {isAr ? "بدء الاختبار" : "Start Quiz"}
             </button>
           </form>
         </div>
@@ -343,9 +383,6 @@ const Skills = () => {
 
             <div style={{ marginBottom: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
               {getLevelBadge(skill.skill_level)}
-              {!skill.skill_level && skill.type === "HAS" && (
-                <span className="badge badge-secondary">{isAr ? "في الانتظار" : "Pending"}</span>
-              )}
             </div>
 
             <button
@@ -366,7 +403,7 @@ const Skills = () => {
         </div>
       )}
 
-      {/* Quiz Modal - Multi-step */}
+      {/* Quiz Modal */}
       {quizStep > 0 && (
         <div style={{
           position: "fixed",
@@ -381,9 +418,8 @@ const Skills = () => {
           zIndex: 1000,
           padding: "1rem"
         }}>
-          <div className="card" style={{ maxWidth: "600px", width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
+          <div className="card" style={{ maxWidth: "700px", width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
             
-            {/* Cheat Warning Banner */}
             {cheatWarning && (
               <div style={{
                 padding: "1rem",
@@ -399,106 +435,37 @@ const Skills = () => {
               </div>
             )}
 
-            {/* Progress Indicator */}
-            <div style={{ display: "flex", justifyContent: "center", gap: "0.5rem", marginBottom: "1.5rem" }}>
-              {[1, 2, 3].map(step => (
-                <div key={step} style={{
-                  width: "40px",
-                  height: "4px",
-                  borderRadius: "2px",
-                  backgroundColor: quizStep >= step ? "var(--primary-color)" : "var(--border-color)"
-                }}></div>
-              ))}
-            </div>
-
-            {/* Step 1: Description */}
-            {quizStep === 1 && (
+            {quizStep === 1 && currentQuestion && (
               <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                  <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "📝 الخطوة 1: صف خبرتك" : "📝 Step 1: Describe Your Experience"}
-                  </h2>
-                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}>✕</button>
-                </div>
-
-                <div style={{
-                  padding: "0.75rem",
-                  backgroundColor: "rgba(239, 68, 68, 0.05)",
-                  borderRadius: "0.5rem",
-                  marginBottom: "1rem",
-                  fontSize: "0.85rem",
-                  color: "var(--danger-color)",
-                  border: "1px dashed var(--danger-color)"
-                }}>
-                  ⚠️ {isAr 
-                    ? "لا تقم بتبديل التاب أو لصق نص. الإجابة يجب أن تكون من كتابتك."
-                    : "Do not switch tabs or paste text. Answer must be in your own words."}
-                </div>
-
-                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-                  {isAr 
-                    ? `أخبرنا عن خبرتك في ${formData.skill_name}`
-                    : `Tell us about your experience with ${formData.skill_name}`}
-                </p>
-
-                <form onSubmit={handleDescriptionSubmit}>
-                  <div className="form-group">
-                    <label className="label">{isAr ? "سنوات الخبرة" : "Years of Experience"}</label>
-                    <input
-                      type="number"
-                      className="input"
-                      value={descriptionData.experience_years}
-                      onChange={(e) => setDescriptionData({ ...descriptionData, experience_years: e.target.value })}
-                      min="0"
-                      max="50"
-                      step="0.5"
-                      required
-                      placeholder="2"
-                    />
+                {/* Progress */}
+                <div style={{ marginBottom: "1.5rem" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                    <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)" }}>
+                      {isAr ? "السؤال" : "Question"} {currentQuestionIndex + 1} {isAr ? "من" : "of"} {quizQuestions.length}
+                    </span>
+                    <span className="badge badge-primary">{getQuestionTypeLabel(currentQuestion.type)}</span>
                   </div>
-
-                  <div className="form-group">
-                    <label className="label">{isAr ? "صف خبرتك ومشاريعك" : "Describe your experience and projects"}</label>
-                    <textarea
-                      className="input"
-                      value={descriptionData.description}
-                      onChange={(e) => setDescriptionData({ ...descriptionData, description: e.target.value })}
-                      rows={5}
-                      required
-                      placeholder={isAr
-                        ? "مثال: عملت على مشاريع تحليل بيانات باستخدام Python وpandas لمدة سنتين..."
-                        : "e.g., I worked on data analysis projects using Python and pandas for 2 years..."}
-                    />
+                  <div style={{ width: "100%", height: "6px", backgroundColor: "var(--border-color)", borderRadius: "3px" }}>
+                    <div style={{ 
+                      width: `${((currentQuestionIndex + 1) / quizQuestions.length) * 100}%`, 
+                      height: "100%", 
+                      backgroundColor: "var(--primary-color)",
+                      borderRadius: "3px",
+                      transition: "width 0.3s ease"
+                    }}></div>
                   </div>
-
-                  <button type="submit" className="btn btn-primary" style={{ width: "100%" }} disabled={loading}>
-                    {loading 
-                      ? (isAr ? "جاري توليد السؤال..." : "Generating question...") 
-                      : (isAr ? "التالي: السؤال التقني →" : "Next: Technical Question →")}
-                  </button>
-                </form>
-              </>
-            )}
-
-            {/* Step 2: Technical Question */}
-            {quizStep === 2 && currentQuestion && (
-              <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-                  <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "🎯 السؤال التقني" : "🎯 Technical Question"}
-                  </h2>
-                  <button onClick={resetQuiz} style={{ background: "none", border: "none", fontSize: "1.5rem", cursor: "pointer", color: "var(--text-secondary)" }}>✕</button>
                 </div>
 
+                {/* Question */}
                 <div style={{
                   padding: "1.5rem",
                   backgroundColor: "rgba(99, 102, 241, 0.1)",
                   borderRadius: "0.5rem",
-                  marginBottom: "1rem",
+                  marginBottom: "1.5rem",
                   borderLeft: "4px solid var(--primary-color)"
                 }}>
                   <div style={{ display: "flex", gap: "0.5rem", marginBottom: "0.75rem" }}>
-                    <span className="badge badge-primary">{currentQuestion.topic}</span>
+                    <span className="badge badge-secondary">{currentQuestion.topic}</span>
                     <span className="badge badge-warning">{currentQuestion.difficulty}</span>
                   </div>
                   <p style={{ fontSize: "1.1rem", fontWeight: "600", lineHeight: "1.6" }}>
@@ -506,66 +473,122 @@ const Skills = () => {
                   </p>
                 </div>
 
-                <div style={{
-                  padding: "0.75rem",
-                  backgroundColor: "rgba(239, 68, 68, 0.05)",
-                  borderRadius: "0.5rem",
-                  marginBottom: "1rem",
-                  fontSize: "0.85rem",
-                  color: "var(--danger-color)",
-                  border: "1px dashed var(--danger-color)"
-                }}>
-                  ⚠️ {isAr 
-                    ? "لا تقم بتبديل التاب أو لصق نص. الإجابة يجب أن تكون من كتابتك."
-                    : "Do not switch tabs or paste text. Answer must be in your own words."}
-                </div>
+                {/* Answer Input */}
+                {currentQuestion.type === "mcq" && (
+                  <div style={{ marginBottom: "1.5rem" }}>
+                    <label className="label">{isAr ? "اختر الإجابة الصحيحة" : "Select the correct answer"}</label>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                      {currentQuestion.options.map((option, idx) => {
+                        const letter = option.charAt(0);
+                        return (
+                          <label key={idx} style={{
+                            padding: "1rem",
+                            border: `2px solid ${mcqSelection === letter ? "var(--primary-color)" : "var(--border-color)"}`,
+                            borderRadius: "0.5rem",
+                            cursor: "pointer",
+                            transition: "all 0.2s",
+                            backgroundColor: mcqSelection === letter ? "rgba(99, 102, 241, 0.1)" : "transparent"
+                          }}>
+                            <input
+                              type="radio"
+                              name="mcq"
+                              value={letter}
+                              checked={mcqSelection === letter}
+                              onChange={(e) => setMcqSelection(e.target.value)}
+                              style={{ marginRight: "0.75rem" }}
+                            />
+                            {option}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
-                <form onSubmit={handleAnswerSubmit}>
+                {currentQuestion.type === "truefalse" && (
+                  <div style={{ marginBottom: "1.5rem" }}>
+                    <label className="label">{isAr ? "اختر" : "Select"}</label>
+                    <div style={{ display: "flex", gap: "1rem" }}>
+                      <button
+                        type="button"
+                        onClick={() => setTrueFalseSelection("true")}
+                        className="btn"
+                        style={{
+                          flex: 1,
+                          backgroundColor: trueFalseSelection === "true" ? "var(--success-color)" : "var(--bg-tertiary)",
+                          color: trueFalseSelection === "true" ? "white" : "var(--text-primary)",
+                          border: `2px solid ${trueFalseSelection === "true" ? "var(--success-color)" : "var(--border-color)"}`
+                        }}
+                      >
+                        ✓ {isAr ? "صح" : "True"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTrueFalseSelection("false")}
+                        className="btn"
+                        style={{
+                          flex: 1,
+                          backgroundColor: trueFalseSelection === "false" ? "var(--danger-color)" : "var(--bg-tertiary)",
+                          color: trueFalseSelection === "false" ? "white" : "var(--text-primary)",
+                          border: `2px solid ${trueFalseSelection === "false" ? "var(--danger-color)" : "var(--border-color)"}`
+                        }}
+                      >
+                        ✗ {isAr ? "خطأ" : "False"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(currentQuestion.type === "code" || currentQuestion.type === "essay") && (
                   <div className="form-group">
                     <label className="label">{isAr ? "إجابتك" : "Your Answer"}</label>
                     <textarea
                       ref={answerRef}
                       className="input"
-                      value={answer}
-                      onChange={(e) => setAnswer(e.target.value)}
+                      value={currentAnswer}
+                      onChange={(e) => setCurrentAnswer(e.target.value)}
                       rows={6}
                       required
                       placeholder={isAr
                         ? "اكتب إجابتك هنا بالتفصيل..."
                         : "Write your detailed answer here..."}
-                      style={{ fontFamily: "monospace" }}
+                      style={{ fontFamily: currentQuestion.type === "code" ? "monospace" : "inherit" }}
                     />
                     <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.5rem" }}>
-                      {answer.length} {isAr ? "حرف" : "characters"} 
-                      {answer.length < 20 && ` (${isAr ? "20 حرف على الأقل مطلوب" : "20 characters minimum required"})`}
+                      {currentAnswer.length} {isAr ? "حرف" : "characters"}
                     </p>
                   </div>
+                )}
 
-                  <button 
-                    type="submit" 
-                    className="btn btn-primary" 
-                    style={{ width: "100%" }} 
-                    disabled={loading || answer.trim().length < 20}
+                <div style={{ display: "flex", gap: "1rem" }}>
+                  <button
+                    onClick={handleNextQuestion}
+                    className="btn btn-primary"
+                    style={{ flex: 1 }}
+                    disabled={
+                      (currentQuestion.type === "mcq" && !mcqSelection) ||
+                      (currentQuestion.type === "truefalse" && !trueFalseSelection) ||
+                      ((currentQuestion.type === "code" || currentQuestion.type === "essay") && currentAnswer.trim().length < 10)
+                    }
                   >
-                    {loading 
-                      ? (isAr ? "جاري التقييم..." : "Evaluating...") 
-                      : (isAr ? "📤 إرسال الإجابة" : "📤 Submit Answer")}
+                    {currentQuestionIndex < quizQuestions.length - 1
+                      ? (isAr ? "السؤال التالي →" : "Next Question →")
+                      : (isAr ? "إنهاء الاختبار" : "Finish Quiz")}
                   </button>
-                </form>
+                </div>
               </>
             )}
 
-            {/* Step 3: Result - NO AUTO CLOSE */}
-            {quizStep === 3 && quizResult && (
+            {quizStep === 2 && quizResult && (
               <>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
-                  <h2 style={{ fontSize: "1.5rem" }}>
-                    {isAr ? "✅ تم التقييم!" : "✅ Assessment Complete!"}
-                  </h2>
-                </div>
-
                 <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
-                  <p style={{ fontSize: "1.1rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>{formData.skill_name}</p>
+                  <div style={{ fontSize: "4rem", marginBottom: "1rem" }}>
+                    {quizResult.score >= 70 ? "🎉" : quizResult.score >= 50 ? "👍" : "📚"}
+                  </div>
+                  <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
+                    {isAr ? "اكتمل الاختبار!" : "Quiz Complete!"}
+                  </h2>
+                  <p style={{ color: "var(--text-secondary)" }}>{formData.skill_name}</p>
                 </div>
 
                 <div style={{
@@ -607,7 +630,7 @@ const Skills = () => {
                     textAlign: "left"
                   }}>
                     <p style={{ fontSize: "0.85rem", fontWeight: "600", marginBottom: "0.5rem" }}>
-                      {isAr ? "ملاحظات التقييم" : "Feedback"}:
+                      {isAr ? "ملاحظات" : "Feedback"}:
                     </p>
                     <p style={{ fontSize: "0.9rem", lineHeight: "1.6" }}>{quizResult.feedback}</p>
                   </div>
@@ -650,7 +673,7 @@ const Skills = () => {
                     color: "var(--warning-color)",
                     fontWeight: "600"
                   }}>
-                    ⏳ {isAr ? "جاري حفظ المهارة..." : "Saving skill..."}
+                    ⏳ {isAr ? "جاري الحفظ..." : "Saving..."}
                   </div>
                 )}
 
