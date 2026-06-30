@@ -152,10 +152,11 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
+// User Skills - ?? aliases ???? ??? Frontend
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
-      "SELECT us.ID, s.Skill_Name, us.level, us.Type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
+      "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type, us.ID FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
       [req.userId]
     );
     res.json({ success: true, skills: skills });
@@ -197,16 +198,17 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
+// Matches - ?? aliases
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [userSkills] = await db.query(
-      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
+      "SELECT s.Skill_Name as skill_name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
       [req.userId]
     );
     if (userSkills.length === 0) return res.json({ success: true, matches: [] });
-    const skillNames = userSkills.map(function(s) { return s.Skill_Name; });
+    const skillNames = userSkills.map(function(s) { return s.skill_name; });
     const [matches] = await db.query(
-      "SELECT DISTINCT u.User_ID, u.Name, u.Email, s.Skill_Name, us.level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS' ORDER BY u.Name",
+      "SELECT DISTINCT u.User_ID as id, u.Name as name, u.Email as email, s.Skill_Name as skill_name, us.level as skill_level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS' ORDER BY u.Name",
       [req.userId, skillNames]
     );
     res.json({ success: true, matches: matches });
@@ -215,10 +217,11 @@ app.get("/api/match", authenticateToken, async (req, res) => {
   }
 });
 
+// Chat - ?? aliases
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
-      "SELECT c.Conversation_ID, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?",
+      "SELECT c.Conversation_ID as id, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name as name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?",
       [req.userId, req.userId, req.userId, req.userId]
     );
     res.json({ success: true, conversations: conversations });
