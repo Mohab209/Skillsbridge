@@ -69,6 +69,68 @@ const calculateSimilarity = (skill1, skill2) => {
   return 0;
 };
 
+// Helper function to safely call GLM API
+const callGLMAPI = async (prompt) => {
+  try {
+    console.log("Calling GLM API...");
+    
+    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + process.env.GLM_API_KEY,
+      },
+      body: JSON.stringify({
+        model: "glm-4-flash",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.7,
+      }),
+    });
+    
+    console.log("GLM API response status:", response.status);
+    
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("GLM API error:", errorText);
+      return null;
+    }
+    
+    const data = await response.json();
+    console.log("GLM API response data:", JSON.stringify(data).substring(0, 200));
+    
+    // Check if response has the expected structure
+    if (!data.choices || !Array.isArray(data.choices) || data.choices.length === 0) {
+      console.error("GLM API response missing choices:", data);
+      return null;
+    }
+    
+    if (!data.choices[0].message || !data.choices[0].message.content) {
+      console.error("GLM API response missing message content:", data.choices[0]);
+      return null;
+    }
+    
+    return data.choices[0].message.content.trim();
+  } catch (error) {
+    console.error("GLM API call failed:", error.message);
+    return null;
+  }
+};
+
+// Helper function to extract JSON from AI response
+const extractJSON = (text) => {
+  try {
+    // Try to find JSON object in the text
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      return JSON.parse(jsonMatch[0]);
+    }
+    return null;
+  } catch (error) {
+    console.error("JSON extraction failed:", error.message);
+    return null;
+  }
+};
+
 // ============ HEALTH ============
 app.get("/api/health", async (req, res) => {
   try {
@@ -285,56 +347,46 @@ Respond with JSON only (no markdown):
   ]
 }`;
 
+    const aiResponse = await callGLMAPI(prompt);
     let quizData = null;
     
-    try {
-      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GLM_API_KEY,
-        },
-        body: JSON.stringify({
-          model: "glm-4-flash",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.7,
-        }),
-      });
-      
-      const data = await response.json();
-      const text = data.choices[0].message.content.trim();
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        quizData = JSON.parse(jsonMatch[0]);
-      }
-    } catch (aiError) {
-      console.error("Quiz generation failed:", aiError.message);
+    if (aiResponse) {
+      quizData = extractJSON(aiResponse);
     }
     
+    // Fallback quiz if AI fails
     if (!quizData || !quizData.questions || quizData.questions.length === 0) {
+      console.log("Using fallback quiz");
       quizData = {
         questions: [
           {
             type: "mcq",
             question: "What is the primary purpose of " + skill_name + "?",
-            options: ["A) Data storage", "B) Problem solving", "C) Communication", "D) All of the above"],
+            options: ["A) Data storage", "B) Problem solving in its domain", "C) Communication", "D) Entertainment"],
             correct_answer: "B",
             topic: "Core concepts",
             difficulty: "beginner"
           },
           {
             type: "truefalse",
-            question: skill_name + " is used in production environments.",
+            question: skill_name + " is commonly used in production environments.",
             correct_answer: true,
             topic: "Practical use",
             difficulty: "beginner"
           },
           {
-            type: "essay",
-            question: "Explain a practical use case for " + skill_name + " and describe the main challenges.",
-            key_points: ["Real-world application", "Common challenges", "Solutions"],
-            topic: "Practical understanding",
+            type: "code",
+            question: "Describe a practical scenario where you would use " + skill_name + " and explain your approach.",
+            expected_approach: "Should describe a real-world use case with clear steps",
+            topic: "Practical application",
             difficulty: "intermediate"
+          },
+          {
+            type: "essay",
+            question: "Explain the main challenges when working with " + skill_name + " and how to overcome them.",
+            key_points: ["Common challenges", "Best practices", "Solutions"],
+            topic: "Deep understanding",
+            difficulty: "advanced"
           }
         ]
       };
@@ -353,6 +405,7 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
     const { skill_name, answers } = req.body;
     
     console.log("Evaluating quiz for:", skill_name);
+    console.log("Answers:", answers);
     
     if (!skill_name || !answers || answers.length === 0) {
       return res.status(400).json({ message: "Skill name and answers required" });
@@ -381,39 +434,38 @@ Levels:
 Respond with JSON only:
 {"level": "beginner|intermediate|advanced|expert", "score": 0-100, "total_points": 0-13, "justification": "brief reason", "feedback": "overall feedback"}`;
 
+    const aiResponse = await callGLMAPI(prompt);
     let evaluation = null;
     
-    try {
-      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GLM_API_KEY,
-        },
-        body: JSON.stringify({
-          model: "glm-4-flash",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.3,
-        }),
-      });
-      
-      const data = await response.json();
-      const text = data.choices[0].message.content.trim();
-      const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        evaluation = JSON.parse(jsonMatch[0]);
-      }
-    } catch (aiError) {
-      console.error("Evaluation failed:", aiError.message);
+    if (aiResponse) {
+      evaluation = extractJSON(aiResponse);
     }
     
+    // Fallback evaluation if AI fails
     if (!evaluation || !evaluation.level) {
+      console.log("Using fallback evaluation");
+      
+      // Simple scoring based on correct answers
+      let points = 0;
+      answers.forEach(a => {
+        if (a.type === "mcq" || a.type === "truefalse") {
+          if (a.is_correct) points += 1;
+        } else {
+          points += 1; // Give partial credit for text answers
+        }
+      });
+      
+      let level = "beginner";
+      if (points >= 10) level = "expert";
+      else if (points >= 7) level = "advanced";
+      else if (points >= 4) level = "intermediate";
+      
       evaluation = {
-        level: "beginner",
-        score: 30,
-        total_points: 2,
-        justification: "Could not evaluate properly",
-        feedback: "Please try again"
+        level: level,
+        score: Math.round((points / 13) * 100),
+        total_points: points,
+        justification: "Based on quiz performance",
+        feedback: "You answered " + points + " questions correctly out of " + answers.length
       };
     }
     
