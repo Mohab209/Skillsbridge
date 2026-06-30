@@ -402,87 +402,58 @@ Respond with JSON only (no markdown):
 // ============ QUIZ EVALUATION ============
 app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, answers } = req.body;
+    const { skill_name, answers, frontend_score, frontend_level, correct_count } = req.body;
     
     console.log("Evaluating quiz for:", skill_name);
-    console.log("Answers:", answers);
+    console.log("Frontend calculation:", { frontend_score, frontend_level, correct_count });
+    console.log("Answers received:", answers);
     
     if (!skill_name || !answers || answers.length === 0) {
       return res.status(400).json({ message: "Skill name and answers required" });
     }
     
-    let questionsText = answers.map((a, i) => {
-      return "Question " + (i + 1) + " (" + a.type + "): " + a.question + "\nUser Answer: " + (a.answer || "No answer") + "\nCorrect Answer: " + (a.correct_answer || "N/A") + "\n";
-    }).join("\n");
+    // Trust frontend calculation - it has the real is_correct values
+    let correctCount = correct_count || 0;
+    const totalQuestions = answers.length;
+    const percentage = frontend_score || Math.round((correctCount / totalQuestions) * 100);
+    const level = frontend_level || (
+      percentage >= 90 ? "expert" :
+      percentage >= 70 ? "advanced" :
+      percentage >= 50 ? "intermediate" : "beginner"
+    );
     
-    const prompt = `Evaluate this technical quiz for: ${skill_name}
-
-${questionsText}
-
-Score each question:
-- MCQ: 1 point if correct, 0 if wrong
-- True/False: 1 point if correct, 0 if wrong
-- Code: 0-2 points based on approach
-- Essay: 0-3 points based on depth
-
-Levels:
-- beginner (0-3 points)
-- intermediate (4-6 points)
-- advanced (7-9 points)
-- expert (10+ points)
-
-Respond with JSON only:
-{"level": "beginner|intermediate|advanced|expert", "score": 0-100, "total_points": 0-13, "justification": "brief reason", "feedback": "overall feedback"}`;
-
-    const aiResponse = await callGLMAPI(prompt);
-    let evaluation = null;
+    console.log("Final calculation:", { correctCount, totalQuestions, percentage, level });
     
-    if (aiResponse) {
-      evaluation = extractJSON(aiResponse);
+    // Try AI for better feedback, but use our calculation for level/score
+    let aiFeedback = null;
+    try {
+      let questionsText = answers.map((a, i) => {
+        return "Q" + (i + 1) + " (" + a.type + "): " + a.question + " | User: " + (a.answer || "N/A") + " | Correct: " + a.is_correct;
+      }).join("\n");
+      
+      const prompt = "Provide brief feedback for a " + level + " level performance on " + skill_name + ". " + correctCount + "/" + totalQuestions + " correct. Feedback:";
+      
+      const aiResponse = await callGLMAPI(prompt);
+      if (aiResponse) {
+        aiFeedback = aiResponse;
+      }
+    } catch (aiError) {
+      console.log("AI feedback skipped:", aiError.message);
     }
     
-    // Fallback evaluation if AI fails
-    if (!evaluation || !evaluation.level) {
-      console.log("Using fallback evaluation");
-      
-      // Calculate max possible points and earned points
-      let maxPoints = 0;
-      let earnedPoints = 0;
-      let correctCount = 0;
-      
-      answers.forEach(a => {
-        if (a.type === "mcq" || a.type === "truefalse") {
-          maxPoints += 1;
-          if (a.is_correct) {
-            earnedPoints += 1;
-            correctCount += 1;
-          }
-        } else if (a.type === "code") {
-          maxPoints += 2;
-          earnedPoints += 1; // Partial credit for attempting
-        } else if (a.type === "essay") {
-          maxPoints += 2;
-          earnedPoints += 1; // Partial credit for attempting
-        }
-      });
-      
-      // Calculate percentage based on actual max points
-      const percentage = maxPoints > 0 ? Math.round((earnedPoints / maxPoints) * 100) : 0;
-      
-      // Determine level based on percentage
-      let level = "beginner";
-      if (percentage >= 90) level = "expert";
-      else if (percentage >= 70) level = "advanced";
-      else if (percentage >= 50) level = "intermediate";
-      
-      evaluation = {
-        level: level,
-        score: percentage,
-        total_points: earnedPoints + "/" + maxPoints,
-        justification: "Based on quiz performance: " + correctCount + " correct out of " + answers.length + " questions",
-        feedback: "You answered " + correctCount + " questions correctly out of " + answers.length + ". Your score is " + percentage + "%."
-      };
-    }
+    const evaluation = {
+      level: level,
+      score: percentage,
+      total_points: correctCount + "/" + totalQuestions,
+      justification: (correctCount === totalQuestions 
+        ? "Perfect score! Excellent mastery." 
+        : correctCount >= totalQuestions * 0.7
+        ? "Strong performance, advanced understanding."
+        : correctCount >= totalQuestions * 0.5
+        ? "Good foundation, intermediate level."
+        : "Needs more practice, beginner level."),
+      feedback: aiFeedback || ("You answered " + correctCount + " out of " + totalQuestions + " questions correctly. Score: " + percentage + "%.")
+    };
     
     res.json({ success: true, evaluation: evaluation, skill: skill_name });
   } catch (error) {

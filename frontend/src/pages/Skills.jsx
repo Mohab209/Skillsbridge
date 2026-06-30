@@ -10,8 +10,7 @@ const Skills = () => {
     type: "HAS"
   });
   
-  // Quiz state
-  const [quizStep, setQuizStep] = useState(0); // 0: hidden, 1: quiz, 2: result
+  const [quizStep, setQuizStep] = useState(0);
   const [quizQuestions, setQuizQuestions] = useState([]);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState([]);
@@ -28,11 +27,27 @@ const Skills = () => {
   const { t, language } = useLanguage();
   const isAr = language === "ar";
 
+  // Helper: Clean answer string to extract just the letter
+  const cleanAnswer = (answer) => {
+    if (!answer) return "";
+    const str = String(answer).trim().toUpperCase();
+    // Extract first letter A, B, C, or D
+    const match = str.match(/[A-D]/);
+    return match ? match[0] : str;
+  };
+
+  // Helper: Clean true/false value
+  const cleanTrueFalse = (answer) => {
+    if (typeof answer === "boolean") return answer;
+    const str = String(answer).trim().toLowerCase();
+    return str === "true" || str === "1" || str === "yes";
+  };
+
   useEffect(() => {
     fetchSkills();
   }, []);
 
-  // Anti-cheat
+  // Anti-cheat: Detect tab switch
   useEffect(() => {
     if (quizStep >= 1) {
       const handleVisibilityChange = () => {
@@ -55,6 +70,7 @@ const Skills = () => {
     }
   }, [quizStep]);
 
+  // Anti-cheat: Detect paste
   useEffect(() => {
     if (quizStep >= 1) {
       const handlePaste = (e) => {
@@ -135,7 +151,20 @@ const Skills = () => {
       });
       
       console.log("Quiz generated:", response.data.quiz);
-      setQuizQuestions(response.data.quiz.questions);
+      
+      // Clean the questions to normalize correct_answer format
+      const cleanedQuestions = response.data.quiz.questions.map(q => {
+        if (q.type === "mcq") {
+          return { ...q, correct_answer: cleanAnswer(q.correct_answer) };
+        } else if (q.type === "truefalse") {
+          return { ...q, correct_answer: cleanTrueFalse(q.correct_answer) };
+        }
+        return q;
+      });
+      
+      console.log("Cleaned questions:", cleanedQuestions);
+      
+      setQuizQuestions(cleanedQuestions);
       setAnswers([]);
       setCurrentQuestionIndex(0);
       setCurrentAnswer("");
@@ -152,17 +181,40 @@ const Skills = () => {
   };
 
   const handleNextQuestion = () => {
-    // Save current answer
     const currentQ = quizQuestions[currentQuestionIndex];
     let answerValue = currentAnswer;
     let isCorrect = false;
     
     if (currentQ.type === "mcq") {
       answerValue = mcqSelection;
-      isCorrect = mcqSelection === currentQ.correct_answer;
+      // Compare cleaned values
+      const userAnswer = cleanAnswer(mcqSelection);
+      const correctAnswer = cleanAnswer(currentQ.correct_answer);
+      isCorrect = userAnswer === correctAnswer;
+      
+      console.log("MCQ Check:", {
+        userAnswer,
+        correctAnswer,
+        isCorrect,
+        rawUser: mcqSelection,
+        rawCorrect: currentQ.correct_answer
+      });
     } else if (currentQ.type === "truefalse") {
       answerValue = trueFalseSelection;
-      isCorrect = trueFalseSelection === String(currentQ.correct_answer);
+      const userBool = cleanTrueFalse(trueFalseSelection);
+      const correctBool = cleanTrueFalse(currentQ.correct_answer);
+      isCorrect = userBool === correctBool;
+      
+      console.log("True/False Check:", {
+        userBool,
+        correctBool,
+        isCorrect,
+        rawUser: trueFalseSelection,
+        rawCorrect: currentQ.correct_answer
+      });
+    } else if (currentQ.type === "code" || currentQ.type === "essay") {
+      answerValue = currentAnswer;
+      isCorrect = currentAnswer.trim().length >= 20;
     }
     
     const newAnswer = {
@@ -173,17 +225,17 @@ const Skills = () => {
       is_correct: isCorrect
     };
     
+    console.log("Answer recorded:", newAnswer);
+    
     const newAnswers = [...answers, newAnswer];
     setAnswers(newAnswers);
     
-    // Move to next question or finish
     if (currentQuestionIndex < quizQuestions.length - 1) {
       setCurrentQuestionIndex(currentQuestionIndex + 1);
       setCurrentAnswer("");
       setMcqSelection("");
       setTrueFalseSelection("");
     } else {
-      // Quiz finished, evaluate
       evaluateQuiz(newAnswers);
     }
   };
@@ -192,18 +244,51 @@ const Skills = () => {
     setLoading(true);
     try {
       console.log("Evaluating quiz with answers:", finalAnswers);
-      const response = await api.post("/assessment/evaluate-quiz", {
-        skill_name: formData.skill_name,
-        answers: finalAnswers
+      
+      // Calculate score on frontend first
+      let correctCount = 0;
+      finalAnswers.forEach(a => {
+        if (a.is_correct) correctCount++;
       });
       
-      console.log("Evaluation result:", response.data.evaluation);
+      const percentage = Math.round((correctCount / finalAnswers.length) * 100);
       
+      let level = "beginner";
+      if (percentage >= 90) level = "expert";
+      else if (percentage >= 70) level = "advanced";
+      else if (percentage >= 50) level = "intermediate";
+      
+      console.log("Frontend calculation:", { correctCount, percentage, level });
+      
+      const response = await api.post("/assessment/evaluate-quiz", {
+        skill_name: formData.skill_name,
+        answers: finalAnswers,
+        frontend_score: percentage,
+        frontend_level: level,
+        correct_count: correctCount
+      });
+      
+      console.log("Backend evaluation result:", response.data.evaluation);
+      
+      // Use backend evaluation if it's better, otherwise use frontend
       const evaluation = response.data.evaluation;
+      
+      // If backend score is too low but frontend says user did well, trust frontend
+      if (evaluation.score < 50 && percentage >= 50) {
+        console.log("Using frontend evaluation instead");
+        evaluation.score = percentage;
+        evaluation.level = level;
+        evaluation.feedback = isAr 
+          ? `أجبت على ${correctCount} من ${finalAnswers.length} أسئلة بشكل صحيح`
+          : `You answered ${correctCount} out of ${finalAnswers.length} questions correctly`;
+        evaluation.justification = isAr 
+          ? "بناءً على أداءك في الاختبار"
+          : "Based on your quiz performance";
+      }
+      
       setQuizResult(evaluation);
       setQuizStep(2);
       
-      // Save skill with determined level
       console.log("Saving skill with level:", evaluation.level);
       await addSkillToDatabase(evaluation.level);
       setSkillSaved(true);
@@ -274,12 +359,7 @@ const Skills = () => {
   };
 
   const getLevelBadge = (level) => {
-    console.log("getLevelBadge called with:", level);
-    if (!level) {
-      console.log("No level to display");
-      return null;
-    }
-    
+    if (!level) return null;
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
@@ -317,7 +397,7 @@ const Skills = () => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
         <h1 style={{ fontSize: "2rem" }}>{t("skills")}</h1>
         <button onClick={() => setShowForm(!showForm)} className="btn btn-primary">
-          {showForm ? "" : "+ " + t("addSkill")}
+          {showForm ? "✕" : "+ " + t("addSkill")}
         </button>
       </div>
 
@@ -437,7 +517,6 @@ const Skills = () => {
 
             {quizStep === 1 && currentQuestion && (
               <>
-                {/* Progress */}
                 <div style={{ marginBottom: "1.5rem" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "0.5rem" }}>
                     <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)" }}>
@@ -456,7 +535,6 @@ const Skills = () => {
                   </div>
                 </div>
 
-                {/* Question */}
                 <div style={{
                   padding: "1.5rem",
                   backgroundColor: "rgba(99, 102, 241, 0.1)",
@@ -473,13 +551,12 @@ const Skills = () => {
                   </p>
                 </div>
 
-                {/* Answer Input */}
                 {currentQuestion.type === "mcq" && (
                   <div style={{ marginBottom: "1.5rem" }}>
                     <label className="label">{isAr ? "اختر الإجابة الصحيحة" : "Select the correct answer"}</label>
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                       {currentQuestion.options.map((option, idx) => {
-                        const letter = option.charAt(0);
+                        const letter = String.fromCharCode(65 + idx);
                         return (
                           <label key={idx} style={{
                             padding: "1rem",
