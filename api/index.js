@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import fetch from "node-fetch";
 
 dotenv.config();
 
@@ -54,7 +55,6 @@ const authenticateToken = (req, res, next) => {
   }
 };
 
-// Skill similarity function
 const calculateSimilarity = (skill1, skill2) => {
   const s1 = skill1.toLowerCase().trim();
   const s2 = skill2.toLowerCase().trim();
@@ -82,7 +82,7 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.get("/api", (req, res) => {
-  res.json({ message: "SkillsBridge API", version: "2.0.0" });
+  res.json({ message: "SkillsBridge API", version: "3.0.0" });
 });
 
 app.post("/api/auth/register", async (req, res) => {
@@ -175,9 +175,10 @@ app.get("/api/user-skills", authenticateToken, async (req, res) => {
   }
 });
 
+// POST skill - HAS requires assessment, WANTS doesn't need level
 app.post("/api/user-skills", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, skill_level, type } = req.body;
+    const { skill_name, type } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name]);
@@ -190,9 +191,19 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
       skillId = skill[0].Skill_ID;
     }
     
+    // For HAS skills, level is "pending" until assessment is completed
+    // For WANTS skills, level is null
+    const level = type === "HAS" ? "pending" : null;
+    
     const insertQuery = "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)";
-    const [result] = await db.query(insertQuery, [req.userId, skillId, type || "HAS", skill_level || "intermediate"]);
-    res.status(201).json({ success: true, message: "Skill added", id: result.insertId });
+    const [result] = await db.query(insertQuery, [req.userId, skillId, type || "HAS", level]);
+    
+    res.status(201).json({ 
+      success: true, 
+      message: type === "HAS" ? "Skill added - assessment required" : "Skill added",
+      id: result.insertId,
+      needsAssessment: type === "HAS"
+    });
   } catch (error) {
     res.status(500).json({ message: "Failed to add skill", error: error.message });
   }
@@ -207,14 +218,103 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// BIDIRECTIONAL SKILL EXCHANGE MATCHING
+// AI Assessment using GLM - determines skill level based on user's description
+app.post("/api/assessment", authenticateToken, async (req, res) => {
+  try {
+    const { skill_name, description, experience_years, projects } = req.body;
+    
+    if (!skill_name) {
+      return res.status(400).json({ message: "Skill name required" });
+    }
+    
+    const prompt = You are a technical skills assessor. Assess the user's proficiency level in the following skill based on their self-description.
+
+Skill: 
+User's Description: 
+Years of Experience: 
+Notable Projects: 
+
+Based on this information, determine the user's proficiency level. Choose ONE of these levels:
+- beginner: Basic understanding, can do simple tasks with guidance
+- intermediate: Can work independently on standard tasks
+- advanced: Can handle complex tasks and mentor others
+- expert: Deep mastery, can architect solutions and innovate
+
+Also provide a brief justification (1-2 sentences) for your assessment.
+
+Respond ONLY with a JSON object in this exact format (no markdown, no code blocks):
+{"level": "beginner|intermediate|advanced|expert", "justification": "brief reason", "confidence": 85}
+
+The confidence should be a number 0-100 indicating how confident you are in this assessment.;
+
+    let aiResponse = null;
+    
+    try {
+      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GLM_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "glm-4-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.3,
+        }),
+      });
+      
+      const data = await response.json();
+      const content = data.choices[0].message.content.trim();
+      
+      // Extract JSON from response
+      const jsonMatch = content.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        aiResponse = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiError) {
+      console.error("AI assessment failed:", aiError.message);
+    }
+    
+    // Fallback if AI fails
+    if (!aiResponse || !aiResponse.level) {
+      aiResponse = {
+        level: "intermediate",
+        justification: "Default assessment - AI was unavailable",
+        confidence: 50
+      };
+    }
+    
+    // Update the skill level in database
+    const updateQuery = "UPDATE user_skills SET level = ? WHERE ID = ? AND User_ID = ?";
+    await db.query(updateQuery, [aiResponse.level, req.body.skill_id, req.userId]);
+    
+    res.json({
+      success: true,
+      assessment: aiResponse,
+      skill: skill_name
+    });
+  } catch (error) {
+    console.error("Assessment error:", error);
+    res.status(500).json({ message: "Assessment failed", error: error.message });
+  }
+});
+
+// Get pending assessments (skills that need AI evaluation)
+app.get("/api/assessment/pending", authenticateToken, async (req, res) => {
+  try {
+    const query = "SELECT us.ID as id, s.Skill_Name as skill_name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level = 'pending'";
+    const [skills] = await db.query(query, [req.userId]);
+    res.json({ success: true, skills: skills });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch pending assessments", error: error.message });
+  }
+});
+
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
-    // 1. Get current user's HAS skills
-    const hasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
+    const hasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level != 'pending'";
     const [myHasSkills] = await db.query(hasQuery, [req.userId]);
     
-    // 2. Get current user's WANTS skills
     const wantsQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'";
     const [myWantsSkills] = await db.query(wantsQuery, [req.userId]);
     
@@ -226,23 +326,18 @@ app.get("/api/match", authenticateToken, async (req, res) => {
       });
     }
     
-    // 3. Get all other users with their skills
     const allUsersQuery = "SELECT DISTINCT u.User_ID, u.Name, u.Email FROM users u WHERE u.User_ID != ?";
     const [allUsers] = await db.query(allUsersQuery, [req.userId]);
     
     const matches = [];
     
-    // 4. For each user, check bidirectional match
     for (const otherUser of allUsers) {
-      // Get their HAS skills
-      const theirHasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
+      const theirHasQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level != 'pending'";
       const [theirHasSkills] = await db.query(theirHasQuery, [otherUser.User_ID]);
       
-      // Get their WANTS skills
       const theirWantsQuery = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'";
       const [theirWantsSkills] = await db.query(theirWantsQuery, [otherUser.User_ID]);
       
-      // Check: Do I have something they want?
       let iCanTeach = [];
       let teachScore = 0;
       for (const mySkill of myHasSkills) {
@@ -259,7 +354,6 @@ app.get("/api/match", authenticateToken, async (req, res) => {
         }
       }
       
-      // Check: Do they have something I want?
       let theyCanTeach = [];
       let learnScore = 0;
       for (const theirSkill of theirHasSkills) {
@@ -276,7 +370,6 @@ app.get("/api/match", authenticateToken, async (req, res) => {
         }
       }
       
-      // BIDIRECTIONAL MATCH: Both conditions must be true
       if (iCanTeach.length > 0 && theyCanTeach.length > 0) {
         const overallScore = Math.round((teachScore + learnScore) / 2);
         matches.push({
@@ -292,7 +385,6 @@ app.get("/api/match", authenticateToken, async (req, res) => {
       }
     }
     
-    // Sort by overall score
     matches.sort((a, b) => b.overall_score - a.overall_score);
     
     res.json({ success: true, matches: matches });
@@ -351,18 +443,6 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
     res.status(201).json({ success: true, messageId: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to send message", error: error.message });
-  }
-});
-
-app.post("/api/assessment", authenticateToken, async (req, res) => {
-  try {
-    const { skill_name } = req.body;
-    res.json({
-      success: true,
-      assessment: "AI assessment feature coming soon for: " + skill_name
-    });
-  } catch (error) {
-    res.status(500).json({ message: "Assessment failed", error: error.message });
   }
 });
 
