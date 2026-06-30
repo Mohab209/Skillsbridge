@@ -16,13 +16,28 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const token = localStorage.getItem("token");
     const userData = localStorage.getItem("user");
-    if (token && userData) setUser(JSON.parse(userData));
+    
+    console.log("AuthContext init - Token:", token ? "exists" : "missing", "User:", userData);
+    
+    if (token && userData) {
+      try {
+        setUser(JSON.parse(userData));
+      } catch (err) {
+        console.error("Failed to parse user data:", err);
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+      }
+    }
     setLoading(false);
   }, []);
 
   const login = async (email, password) => {
+    console.log("Login attempt:", email);
     const response = await api.post("/auth/login", { email, password });
     const { token, user: userData } = response.data;
+    
+    console.log("Login success - Token:", token, "User:", userData);
+    
     localStorage.setItem("token", token);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
@@ -30,8 +45,12 @@ export const AuthProvider = ({ children }) => {
   };
 
   const signup = async (name, email, password) => {
+    console.log("Signup attempt:", email);
     const response = await api.post("/auth/register", { name, email, password });
     const { token, user: userData } = response.data;
+    
+    console.log("Signup success - Token:", token, "User:", userData);
+    
     localStorage.setItem("token", token);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
@@ -42,6 +61,8 @@ export const AuthProvider = ({ children }) => {
     const token = credentialResponse.credential;
     const payload = JSON.parse(atob(token.split(".")[1]));
     
+    console.log("Google login - Email:", payload.email);
+    
     const response = await api.post("/auth/google", {
       token: token,
       email: payload.email,
@@ -49,6 +70,9 @@ export const AuthProvider = ({ children }) => {
     });
     
     const { token: jwtToken, user: userData } = response.data;
+    
+    console.log("Google login success - Token:", jwtToken, "User:", userData);
+    
     localStorage.setItem("token", jwtToken);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
@@ -56,6 +80,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    console.log("Logout");
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setUser(null);
