@@ -74,15 +74,20 @@ const Home = () => {
     return <span className="badge badge-warning">{t("iWant")}</span>;
   };
 
-  const getLevelBadge = (level) => {
+  const getLevelBadge = (level, type) => {
+    // Don't show level for WANTS skills
+    if (type === "WANTS" || !level) {
+      return null;
+    }
+    
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
       advanced: "success",
       expert: "danger"
     };
-    const color = levelMap[level?.toLowerCase()] || "secondary";
-    return <span className={"badge badge-" + color}>{t(level?.toLowerCase() || "intermediate")}</span>;
+    const color = levelMap[level.toLowerCase()] || "secondary";
+    return <span className={"badge badge-" + color}>{t(level.toLowerCase())}</span>;
   };
 
   // Landing Page (غير مسجل دخول)
@@ -134,7 +139,7 @@ const Home = () => {
             </div>
             
             <div className="feature-card animate-on-scroll delay-2">
-              <div className="feature-icon"></div>
+              <div className="feature-icon">🤝</div>
               <h3>{language === "ar" ? "اكتشف التطابقات" : "Discover Matches"}</h3>
               <p>{language === "ar" ? "نظامنا الذكي يجد أشخاصاً يمكنهم تعليمك ما تريد وتتعلم منهم ما يتقنونه" : "Our smart system finds people who can teach you what you want and learn from what they master"}</p>
             </div>
@@ -251,7 +256,7 @@ const Home = () => {
                     <h4>{skill.skill_name}</h4>
                     <div className="skill-badges">
                       {getTypeBadge(skill.type)}
-                      {getLevelBadge(skill.skill_level)}
+                      {getLevelBadge(skill.skill_level, skill.type)}
                     </div>
                   </div>
                 </div>
