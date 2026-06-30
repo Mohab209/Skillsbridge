@@ -10,7 +10,7 @@ dotenv.config();
 const app = express();
 
 app.use(cors({
-  origin: process.env.ALLOWED_ORIGINS?.split(",") || ["http://localhost:5173"],
+  origin: process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : ["http://localhost:5173"],
   credentials: true
 }));
 app.use(express.json());
@@ -27,23 +27,23 @@ const db = mysql.createPool({
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
 });
 
-// Simple password hash using crypto (???? bcrypt)
 const hashPassword = async (password) => {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
-  return ${salt}:;
+  return salt + ':' + hash;
 };
 
 const verifyPassword = async (password, stored) => {
-  const [salt, hash] = stored.split(':');
+  const parts = stored.split(':');
+  const salt = parts[0];
+  const hash = parts[1];
   const newHash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
   return hash === newHash;
 };
 
-// Auth middleware
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers["authorization"];
-  const token = authHeader && authHeader.split(" ")[1];
+  const token = authHeader ? authHeader.split(" ")[1] : null;
   if (!token) return res.status(401).json({ message: "Access token required" });
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -54,7 +54,6 @@ const authenticateToken = (req, res, next) => {
   }
 };
 
-// Health check
 app.get("/api/health", async (req, res) => {
   try {
     await db.query("SELECT 1");
@@ -68,7 +67,6 @@ app.get("/api", (req, res) => {
   res.json({ message: "SkillsBridge API", version: "1.0.0" });
 });
 
-// Register
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
@@ -86,8 +84,8 @@ app.post("/api/auth/register", async (req, res) => {
     const token = jwt.sign({ id: result.insertId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.status(201).json({
       success: true,
-      token,
-      user: { id: result.insertId, email, name }
+      token: token,
+      user: { id: result.insertId, email: email, name: name }
     });
   } catch (error) {
     console.error("Register error:", error);
@@ -95,7 +93,6 @@ app.post("/api/auth/register", async (req, res) => {
   }
 });
 
-// Login
 app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -115,7 +112,7 @@ app.post("/api/auth/login", async (req, res) => {
     const token = jwt.sign({ id: user.User_ID }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({
       success: true,
-      token,
+      token: token,
       user: { id: user.User_ID, email: user.Email, name: user.Name }
     });
   } catch (error) {
@@ -124,7 +121,6 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-// Google Login (???? - ???? google-auth-library)
 app.post("/api/auth/google", async (req, res) => {
   try {
     const { token, email, name } = req.body;
@@ -148,7 +144,7 @@ app.post("/api/auth/google", async (req, res) => {
     res.json({
       success: true,
       token: jwtToken,
-      user: { id: userId, email, name }
+      user: { id: userId, email: email, name: name }
     });
   } catch (error) {
     console.error("Google login error:", error);
@@ -156,17 +152,13 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
-// User Skills
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
-      SELECT us.ID, s.Skill_Name, us.level, us.Type 
-       FROM user_skills us 
-       JOIN skills s ON us.Skill_ID = s.Skill_ID 
-       WHERE us.User_ID = ?,
+      "SELECT us.ID, s.Skill_Name, us.level, us.Type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
       [req.userId]
     );
-    res.json({ success: true, skills });
+    res.json({ success: true, skills: skills });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch skills", error: error.message });
   }
@@ -205,48 +197,31 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// Matches
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [userSkills] = await db.query(
-      SELECT s.Skill_Name FROM user_skills us 
-       JOIN skills s ON us.Skill_ID = s.Skill_ID 
-       WHERE us.User_ID = ? AND us.Type = 'HAS',
+      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
       [req.userId]
     );
     if (userSkills.length === 0) return res.json({ success: true, matches: [] });
-    const skillNames = userSkills.map((s) => s.Skill_Name);
+    const skillNames = userSkills.map(function(s) { return s.Skill_Name; });
     const [matches] = await db.query(
-      SELECT DISTINCT u.User_ID, u.Name, u.Email, s.Skill_Name, us.level
-       FROM users u
-       JOIN user_skills us ON u.User_ID = us.User_ID
-       JOIN skills s ON us.Skill_ID = s.Skill_ID
-       WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS'
-       ORDER BY u.Name,
+      "SELECT DISTINCT u.User_ID, u.Name, u.Email, s.Skill_Name, us.level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS' ORDER BY u.Name",
       [req.userId, skillNames]
     );
-    res.json({ success: true, matches });
+    res.json({ success: true, matches: matches });
   } catch (error) {
     res.status(500).json({ message: "Failed to find matches", error: error.message });
   }
 });
 
-// Chat
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
-      SELECT c.Conversation_ID,
-       CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id,
-       u.Name,
-       (SELECT Message FROM messages WHERE Conversation_ID = c.Conversation_ID ORDER BY Created_At DESC LIMIT 1) as last_message,
-       (SELECT Created_At FROM messages WHERE Conversation_ID = c.Conversation_ID ORDER BY Created_At DESC LIMIT 1) as last_message_time
-       FROM conversations c
-       JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END
-       WHERE c.User1_ID = ? OR c.User2_ID = ?
-       ORDER BY last_message_time DESC,
+      "SELECT c.Conversation_ID, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?",
       [req.userId, req.userId, req.userId, req.userId]
     );
-    res.json({ success: true, conversations });
+    res.json({ success: true, conversations: conversations });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch conversations", error: error.message });
   }
@@ -258,7 +233,7 @@ app.get("/api/chat/messages/:conversationId", authenticateToken, async (req, res
       "SELECT * FROM messages WHERE Conversation_ID = ? ORDER BY Created_At ASC",
       [req.params.conversationId]
     );
-    res.json({ success: true, messages });
+    res.json({ success: true, messages: messages });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch messages", error: error.message });
   }
@@ -300,7 +275,6 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
-// Assessment
 app.post("/api/assessment", authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
