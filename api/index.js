@@ -1,10 +1,8 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import bcrypt from "bcrypt";
-import jwt from "jsonwebtoken";
 import mysql from "mysql2/promise";
-import { OAuth2Client } from "google-auth-library";
+import jwt from "jsonwebtoken";
 
 dotenv.config();
 
@@ -16,7 +14,6 @@ app.use(cors({
 }));
 app.use(express.json());
 
-// Database connection
 const db = mysql.createPool({
   host: process.env.DB_HOST,
   port: parseInt(process.env.DB_PORT || "3306", 10),
@@ -29,25 +26,22 @@ const db = mysql.createPool({
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
 });
 
-// Google OAuth client
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-
-// Auth middleware
-const authenticateToken = (req, res, next) => {
+const authenticateToken = async (req, res, next) => {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
   if (!token) return res.status(401).json({ message: "Access token required" });
-  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
-    if (err) return res.status(403).json({ message: "Invalid token" });
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.userId = decoded.id;
     next();
-  });
+  } catch (err) {
+    return res.status(403).json({ message: "Invalid token" });
+  }
 };
 
-// ============ HEALTH CHECK ============
 app.get("/api/health", async (req, res) => {
   try {
-    const [rows] = await db.query("SELECT 1");
+    await db.query("SELECT 1");
     res.json({ status: "OK", database: "Connected", timestamp: new Date().toISOString() });
   } catch (error) {
     res.status(500).json({ status: "ERROR", error: error.message });
@@ -58,7 +52,6 @@ app.get("/api", (req, res) => {
   res.json({ message: "SkillsBridge API", version: "1.0.0" });
 });
 
-// ============ AUTH ROUTES ============
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
@@ -67,6 +60,8 @@ app.post("/api/auth/register", async (req, res) => {
     }
     const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
+    
+    const bcrypt = await import("bcrypt");
     const hashedPassword = await bcrypt.hash(password, 10);
     const [result] = await db.query(
       "INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)",
@@ -96,8 +91,11 @@ app.post("/api/auth/login", async (req, res) => {
     );
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
     const user = users[0];
+    
+    const bcrypt = await import("bcrypt");
     const isValid = await bcrypt.compare(password, user.Password_Hash);
     if (!isValid) return res.status(401).json({ message: "Invalid credentials" });
+    
     const token = jwt.sign({ id: user.User_ID }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({
       success: true,
@@ -114,12 +112,17 @@ app.post("/api/auth/google", async (req, res) => {
   try {
     const { token } = req.body;
     if (!token) return res.status(400).json({ message: "Token required" });
+    
+    const { OAuth2Client } = await import("google-auth-library");
+    const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+    
     const ticket = await googleClient.verifyIdToken({
       idToken: token,
       audience: process.env.GOOGLE_CLIENT_ID
     });
     const payload = ticket.getPayload();
     const { email, name, picture } = payload;
+    
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email]);
     let userId;
     if (users.length === 0) {
@@ -131,6 +134,7 @@ app.post("/api/auth/google", async (req, res) => {
     } else {
       userId = users[0].User_ID;
     }
+    
     const jwtToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({
       success: true,
@@ -143,7 +147,6 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
-// ============ USER SKILLS ROUTES ============
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
@@ -155,7 +158,6 @@ app.get("/api/user-skills", authenticateToken, async (req, res) => {
     );
     res.json({ success: true, skills });
   } catch (error) {
-    console.error("Get skills error:", error);
     res.status(500).json({ message: "Failed to fetch skills", error: error.message });
   }
 });
@@ -180,7 +182,6 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
     );
     res.status(201).json({ success: true, message: "Skill added", id: result.insertId });
   } catch (error) {
-    console.error("Add skill error:", error);
     res.status(500).json({ message: "Failed to add skill", error: error.message });
   }
 });
@@ -194,7 +195,6 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ MATCH ROUTES ============
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [userSkills] = await db.query(
@@ -220,7 +220,6 @@ app.get("/api/match", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ CHAT ROUTES ============
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
@@ -289,7 +288,6 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ ASSESSMENT ROUTE ============
 app.post("/api/assessment", authenticateToken, async (req, res) => {
   try {
     const { skill_name, description } = req.body;
