@@ -39,9 +39,8 @@ export const AuthProvider = ({ children }) => {
   };
 
   const googleLogin = async (credentialResponse) => {
-    // Decode the JWT token from Google
     const token = credentialResponse.credential;
-    const payload = JSON.parse(atob(token.split('.')[1]));
+    const payload = JSON.parse(atob(token.split(".")[1]));
     
     const response = await api.post("/auth/google", {
       token: token,
