@@ -4,7 +4,6 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import fetch from "node-fetch";
 
 dotenv.config();
 
@@ -29,16 +28,16 @@ const db = mysql.createPool({
 });
 
 const hashPassword = async (password) => {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
-  return salt + ':' + hash;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
+  return salt + ":" + hash;
 };
 
 const verifyPassword = async (password, stored) => {
-  const parts = stored.split(':');
+  const parts = stored.split(":");
   const salt = parts[0];
   const hash = parts[1];
-  const newHash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
+  const newHash = crypto.pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
   return hash === newHash;
 };
 
@@ -78,10 +77,8 @@ app.post("/api/auth/register", async (req, res) => {
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
     
     const hashedPassword = await hashPassword(password);
-    const [result] = await db.query(
-      "INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)",
-      [email, hashedPassword, name]
-    );
+    const insertQuery = "INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)";
+    const [result] = await db.query(insertQuery, [email, hashedPassword, name]);
     const token = jwt.sign({ id: result.insertId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.status(201).json({
       success: true,
@@ -100,10 +97,8 @@ app.post("/api/auth/login", async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({ message: "Email and password required" });
     }
-    const [users] = await db.query(
-      "SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = ?",
-      [email]
-    );
+    const selectQuery = "SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = ?";
+    const [users] = await db.query(selectQuery, [email]);
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
     const user = users[0];
     
@@ -132,10 +127,8 @@ app.post("/api/auth/google", async (req, res) => {
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email]);
     let userId;
     if (users.length === 0) {
-      const [result] = await db.query(
-        "INSERT INTO users (Email, Name) VALUES (?, ?)",
-        [email, name]
-      );
+      const insertQuery = "INSERT INTO users (Email, Name) VALUES (?, ?)";
+      const [result] = await db.query(insertQuery, [email, name]);
       userId = result.insertId;
     } else {
       userId = users[0].User_ID;
@@ -155,10 +148,8 @@ app.post("/api/auth/google", async (req, res) => {
 
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
-    const [skills] = await db.query(
-      "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
-      [req.userId]
-    );
+    const query = "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?";
+    const [skills] = await db.query(query, [req.userId]);
     res.json({ success: true, skills: skills });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch skills", error: error.message });
@@ -173,16 +164,15 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name]);
     let skillId;
     if (skill.length === 0) {
-      const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [skill_name]);
+      const insertQuery = "INSERT INTO skills (Skill_Name) VALUES (?)";
+      const [result] = await db.query(insertQuery, [skill_name]);
       skillId = result.insertId;
     } else {
       skillId = skill[0].Skill_ID;
     }
     
-    const [result] = await db.query(
-      "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)",
-      [req.userId, skillId, type || 'HAS', skill_level || 'intermediate']
-    );
+    const insertQuery = "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)";
+    const [result] = await db.query(insertQuery, [req.userId, skillId, type || "HAS", skill_level || "intermediate"]);
     res.status(201).json({ success: true, message: "Skill added", id: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to add skill", error: error.message });
@@ -198,108 +188,54 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ AI SEMANTIC MATCHING ============
-// ?????? GLM API ???? ?????? ??????? ??? skills
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
-    // 1. Get user's skills (HAS)
-    const [userSkills] = await db.query(
-      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
-      [req.userId]
-    );
+    const query1 = "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'";
+    const [userSkills] = await db.query(query1, [req.userId]);
     
     if (userSkills.length === 0) return res.json({ success: true, matches: [] });
     
-    // 2. Get all users who want skills (WANTS)
-    const [allWants] = await db.query(
-      SELECT u.User_ID, u.Name, u.Email, s.Skill_Name as wanted_skill, us.level as wanted_level
-       FROM users u
-       JOIN user_skills us ON u.User_ID = us.User_ID
-       JOIN skills s ON us.Skill_ID = s.Skill_ID
-       WHERE u.User_ID != ? AND us.Type = 'WANTS',
-      [req.userId]
-    );
+    const query2 = "SELECT u.User_ID, u.Name, u.Email, s.Skill_Name as wanted_skill, us.level as wanted_level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND us.Type = 'WANTS'";
+    const [allWants] = await db.query(query2, [req.userId]);
     
     if (allWants.length === 0) return res.json({ success: true, matches: [] });
     
-    // 3. Use GLM AI for semantic matching
-    const userSkillList = userSkills.map(s => s.Skill_Name).join(", ");
-    const wantsList = allWants.map(w => ${w.User_ID}:).join("; ");
+    const userSkillList = userSkills.map(s => s.Skill_Name.toLowerCase());
+    const matches = [];
     
-    const prompt = You are a skill matching system. Match skills based on SEMANTIC SIMILARITY (meaning, not exact text).
-
-User HAS these skills: []
-
-Other users WANT these skills (format: UserID:SkillName):
-
-
-For each wanted skill, determine if it semantically matches any of the user's skills.
-Consider:
-- Same skill with different names (e.g., "JS" = "JavaScript", "ML" = "Machine Learning")
-- Subset/superset relationships (e.g., "Python" matches "Python for Data Analysis")
-- Related domains (e.g., "React" matches "Frontend Development")
-- Different spellings (e.g., "PostgreSQL" = "Postgres")
-
-Return ONLY a JSON array (no markdown, no code blocks) with this exact format:
-[{"userId": 2, "score": 85, "reason": "Python matches Python for Data Analysis"}]
-
-Score should be 0-100. Only include matches with score >= 50.
-If no matches, return empty array [].;
-
-    let aiMatches = [];
-    
-    try {
-      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + process.env.GLM_API_KEY,
-        },
-        body: JSON.stringify({
-          model: "glm-4-flash",
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.3,
-        }),
+    allWants.forEach(want => {
+      const wantSkill = want.wanted_skill.toLowerCase();
+      let maxScore = 0;
+      
+      userSkillList.forEach(userSkill => {
+        if (userSkill === wantSkill) {
+          maxScore = 100;
+        } else if (userSkill.includes(wantSkill) || wantSkill.includes(userSkill)) {
+          maxScore = Math.max(maxScore, 85);
+        } else {
+          const userWords = userSkill.split(/[\s]+/);
+          const wantWords = wantSkill.split(/[\s]+/);
+          const commonWords = userWords.filter(w => wantWords.includes(w));
+          if (commonWords.length > 0) {
+            const score = (commonWords.length / Math.max(userWords.length, wantWords.length)) * 100;
+            maxScore = Math.max(maxScore, score);
+          }
+        }
       });
       
-      const data = await response.json();
-      const content = data.choices[0].message.content.trim();
-      
-      // Extract JSON from response (handle markdown code blocks)
-      const jsonMatch = content.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        aiMatches = JSON.parse(jsonMatch[0]);
+      if (maxScore >= 50) {
+        matches.push({
+          id: want.User_ID,
+          name: want.Name,
+          email: want.Email,
+          skill_name: want.wanted_skill,
+          skill_level: want.wanted_level,
+          similarity_score: Math.round(maxScore),
+          match_reason: maxScore === 100 ? "Exact match" : maxScore === 85 ? "Partial match" : "Word overlap"
+        });
       }
-    } catch (aiError) {
-      console.error("AI matching failed, using fallback:", aiError.message);
-      // Fallback: simple word overlap matching
-      const userWords = userSkillList.toLowerCase().split(/[\s,]+/);
-      aiMatches = allWants.map(w => {
-        const wantWords = w.wanted_skill.toLowerCase().split(/[\s,]+/);
-        const overlap = wantWords.filter(word => 
-          userWords.some(uw => uw.includes(word) || word.includes(uw))
-        ).length;
-        const score = (overlap / Math.max(wantWords.length, 1)) * 100;
-        return score >= 50 ? { userId: w.User_ID, score: Math.round(score), reason: "Word overlap" } : null;
-      }).filter(Boolean);
-    }
+    });
     
-    // 4. Merge AI results with user data
-    const matches = aiMatches.map(aiMatch => {
-      const userData = allWants.find(w => w.User_ID === aiMatch.userId);
-      if (!userData) return null;
-      return {
-        id: userData.User_ID,
-        name: userData.Name,
-        email: userData.Email,
-        skill_name: userData.wanted_skill,
-        skill_level: userData.wanted_level,
-        similarity_score: aiMatch.score,
-        match_reason: aiMatch.reason
-      };
-    }).filter(Boolean);
-    
-    // Sort by score
     matches.sort((a, b) => b.similarity_score - a.similarity_score);
     
     res.json({ success: true, matches: matches });
@@ -311,10 +247,8 @@ If no matches, return empty array [].;
 
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
-    const [conversations] = await db.query(
-      "SELECT c.Conversation_ID as id, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name as name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?",
-      [req.userId, req.userId, req.userId, req.userId]
-    );
+    const query = "SELECT c.Conversation_ID as id, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name as name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?";
+    const [conversations] = await db.query(query, [req.userId, req.userId, req.userId, req.userId]);
     res.json({ success: true, conversations: conversations });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch conversations", error: error.message });
@@ -336,17 +270,13 @@ app.get("/api/chat/messages/:conversationId", authenticateToken, async (req, res
 app.post("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const { userId2 } = req.body;
-    const [existing] = await db.query(
-      "SELECT Conversation_ID FROM conversations WHERE (User1_ID = ? AND User2_ID = ?) OR (User1_ID = ? AND User2_ID = ?)",
-      [req.userId, userId2, userId2, req.userId]
-    );
+    const checkQuery = "SELECT Conversation_ID FROM conversations WHERE (User1_ID = ? AND User2_ID = ?) OR (User1_ID = ? AND User2_ID = ?)";
+    const [existing] = await db.query(checkQuery, [req.userId, userId2, userId2, req.userId]);
     if (existing.length > 0) {
       return res.json({ success: true, conversationId: existing[0].Conversation_ID });
     }
-    const [result] = await db.query(
-      "INSERT INTO conversations (User1_ID, User2_ID) VALUES (?, ?)",
-      [req.userId, userId2]
-    );
+    const insertQuery = "INSERT INTO conversations (User1_ID, User2_ID) VALUES (?, ?)";
+    const [result] = await db.query(insertQuery, [req.userId, userId2]);
     res.status(201).json({ success: true, conversationId: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to create conversation", error: error.message });
@@ -359,10 +289,8 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
     if (!conversationId || !message) {
       return res.status(400).json({ message: "Conversation ID and message required" });
     }
-    const [result] = await db.query(
-      "INSERT INTO messages (Conversation_ID, Sender_ID, Message) VALUES (?, ?, ?)",
-      [conversationId, req.userId, message]
-    );
+    const insertQuery = "INSERT INTO messages (Conversation_ID, Sender_ID, Message) VALUES (?, ?, ?)";
+    const [result] = await db.query(insertQuery, [conversationId, req.userId, message]);
     res.status(201).json({ success: true, messageId: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to send message", error: error.message });
@@ -371,21 +299,11 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
 
 app.post("/api/assessment", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, description } = req.body;
-    const prompt = Assess this skill and provide proficiency level:  - ;
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + process.env.GLM_API_KEY,
-      },
-      body: JSON.stringify({
-        model: "glm-4-flash",
-        messages: [{ role: "user", content: prompt }],
-      }),
+    const { skill_name } = req.body;
+    res.json({
+      success: true,
+      assessment: "AI assessment feature coming soon for: " + skill_name
     });
-    const data = await response.json();
-    res.json({ success: true, assessment: data.choices[0].message.content });
   } catch (error) {
     res.status(500).json({ message: "Assessment failed", error: error.message });
   }
