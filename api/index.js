@@ -49,10 +49,10 @@ const authenticateToken = (req, res, next) => {
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
-    const [existing] = await db.query("SELECT id FROM users WHERE email = ?", [email]);
+    const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
     const hashedPassword = await bcrypt.hash(password, 10);
-    const [result] = await db.query("INSERT INTO users (email, password, name) VALUES (?, ?, ?)", [email, hashedPassword, name]);
+    const [result] = await db.query("INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)", [email, hashedPassword, name]);
     const token = jwt.sign({ id: result.insertId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.status(201).json({ success: true, token, user: { id: result.insertId, email, name } });
   } catch (error) {
@@ -63,13 +63,13 @@ app.post("/api/auth/register", async (req, res) => {
 app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
-    const [users] = await db.query("SELECT id, email, password, name FROM users WHERE email = ?", [email]);
+    const [users] = await db.query("SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = ?", [email]);
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
     const user = users[0];
-    const isValid = await bcrypt.compare(password, user.password);
+    const isValid = await bcrypt.compare(password, user.Password_Hash);
     if (!isValid) return res.status(401).json({ message: "Invalid credentials" });
-    const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: "7d" });
-    res.json({ success: true, token, user: { id: user.id, email: user.email, name: user.name } });
+    const token = jwt.sign({ id: user.User_ID }, process.env.JWT_SECRET, { expiresIn: "7d" });
+    res.json({ success: true, token, user: { id: user.User_ID, email: user.Email, name: user.Name } });
   } catch (error) {
     res.status(500).json({ message: "Login failed", error: error.message });
   }
@@ -81,13 +81,13 @@ app.post("/api/auth/google", async (req, res) => {
     const ticket = await googleClient.verifyIdToken({ idToken: token, audience: process.env.GOOGLE_CLIENT_ID });
     const payload = ticket.getPayload();
     const { email, name, picture } = payload;
-    let [users] = await db.query("SELECT id, email, name FROM users WHERE email = ?", [email]);
+    let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email]);
     let userId;
     if (users.length === 0) {
-      const [result] = await db.query("INSERT INTO users (email, name, picture) VALUES (?, ?, ?)", [email, name, picture]);
+      const [result] = await db.query("INSERT INTO users (Email, Name) VALUES (?, ?)", [email, name]);
       userId = result.insertId;
     } else {
-      userId = users[0].id;
+      userId = users[0].User_ID;
     }
     const jwtToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({ success: true, token: jwtToken, user: { id: userId, email, name, picture } });
@@ -99,7 +99,10 @@ app.post("/api/auth/google", async (req, res) => {
 // ============ USER SKILLS ROUTES ============
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
-    const [skills] = await db.query("SELECT * FROM user_skills WHERE user_id = ?", [req.userId]);
+    const [skills] = await db.query(
+      "SELECT us.ID, s.Skill_Name, us.level, us.Type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
+      [req.userId]
+    );
     res.json({ success: true, skills });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch skills", error: error.message });
@@ -109,10 +112,24 @@ app.get("/api/user-skills", authenticateToken, async (req, res) => {
 app.post("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const { skill_name, skill_level, description, category } = req.body;
+    
+    // Check if skill exists, if not create it
+    let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name]);
+    let skillId;
+    
+    if (skill.length === 0) {
+      const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [skill_name]);
+      skillId = result.insertId;
+    } else {
+      skillId = skill[0].Skill_ID;
+    }
+    
+    // Add user skill
     const [result] = await db.query(
-      "INSERT INTO user_skills (user_id, skill_name, skill_level, description, category) VALUES (?, ?, ?, ?, ?)",
-      [req.userId, skill_name, skill_level, description, category]
+      "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, 'HAS', ?)",
+      [req.userId, skillId, skill_level || 'intermediate']
     );
+    
     res.status(201).json({ success: true, message: "Skill added", skillId: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to add skill", error: error.message });
@@ -121,7 +138,7 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
 
 app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   try {
-    await db.query("DELETE FROM user_skills WHERE id = ? AND user_id = ?", [req.params.id, req.userId]);
+    await db.query("DELETE FROM user_skills WHERE ID = ? AND User_ID = ?", [req.params.id, req.userId]);
     res.json({ success: true, message: "Skill deleted" });
   } catch (error) {
     res.status(500).json({ message: "Failed to delete skill", error: error.message });
@@ -131,13 +148,27 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
 // ============ MATCH ROUTES ============
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
-    const [userSkills] = await db.query("SELECT skill_name FROM user_skills WHERE user_id = ?", [req.userId]);
+    // Get user's skills
+    const [userSkills] = await db.query(
+      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
+      [req.userId]
+    );
+    
     if (userSkills.length === 0) return res.json({ success: true, matches: [] });
-    const skillNames = userSkills.map((s) => s.skill_name);
+    
+    const skillNames = userSkills.map((s) => s.Skill_Name);
+    
+    // Find users who want these skills
     const [matches] = await db.query(
-      'SELECT DISTINCT u.id, u.name, u.email, u.picture, us.skill_name, us.skill_level FROM users u JOIN user_skills us ON u.id = us.user_id WHERE u.id != ? AND us.skill_name IN (?) ORDER BY u.name',
+      SELECT DISTINCT u.User_ID, u.Name, u.Email, s.Skill_Name, us.level
+       FROM users u
+       JOIN user_skills us ON u.User_ID = us.User_ID
+       JOIN skills s ON us.Skill_ID = s.Skill_ID
+       WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS'
+       ORDER BY u.Name,
       [req.userId, skillNames]
     );
+    
     res.json({ success: true, matches });
   } catch (error) {
     res.status(500).json({ message: "Failed to find matches", error: error.message });
@@ -148,7 +179,16 @@ app.get("/api/match", authenticateToken, async (req, res) => {
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
-      'SELECT DISTINCT CASE WHEN m.sender_id = ? THEN m.receiver_id ELSE m.sender_id END as other_user_id, u.name, u.picture, m.message as last_message, m.created_at as last_message_time FROM messages m JOIN users u ON u.id = CASE WHEN m.sender_id = ? THEN m.receiver_id ELSE m.sender_id END WHERE m.sender_id = ? OR m.receiver_id = ? ORDER BY m.created_at DESC',
+      SELECT c.Conversation_ID, 
+       CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id,
+       u.Name, u.Email,
+       m.Message as last_message,
+       m.Created_At as last_message_time
+       FROM conversations c
+       JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END
+       LEFT JOIN messages m ON m.Conversation_ID = c.Conversation_ID
+       WHERE c.User1_ID = ? OR c.User2_ID = ?
+       ORDER BY m.Created_At DESC,
       [req.userId, req.userId, req.userId, req.userId]
     );
     res.json({ success: true, conversations });
@@ -157,11 +197,11 @@ app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   }
 });
 
-app.get("/api/chat/messages/:otherUserId", authenticateToken, async (req, res) => {
+app.get("/api/chat/messages/:conversationId", authenticateToken, async (req, res) => {
   try {
     const [messages] = await db.query(
-      'SELECT * FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) ORDER BY created_at ASC',
-      [req.userId, req.params.otherUserId, req.params.otherUserId, req.userId]
+      "SELECT * FROM messages WHERE Conversation_ID = ? ORDER BY Created_At ASC",
+      [req.params.conversationId]
     );
     res.json({ success: true, messages });
   } catch (error) {
@@ -171,14 +211,27 @@ app.get("/api/chat/messages/:otherUserId", authenticateToken, async (req, res) =
 
 app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   try {
-    const { receiverId, message } = req.body;
+    const { conversationId, message } = req.body;
     const [result] = await db.query(
-      "INSERT INTO messages (sender_id, receiver_id, message) VALUES (?, ?, ?)",
-      [req.userId, receiverId, message]
+      "INSERT INTO messages (Conversation_ID, Sender_ID, Message) VALUES (?, ?, ?)",
+      [conversationId, req.userId, message]
     );
     res.status(201).json({ success: true, message: "Message sent", messageId: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to send message", error: error.message });
+  }
+});
+
+app.post("/api/chat/conversations", authenticateToken, async (req, res) => {
+  try {
+    const { userId2 } = req.body;
+    const [result] = await db.query(
+      "INSERT INTO conversations (User1_ID, User2_ID) VALUES (?, ?)",
+      [req.userId, userId2]
+    );
+    res.status(201).json({ success: true, conversationId: result.insertId });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to create conversation", error: error.message });
   }
 });
 
@@ -214,5 +267,4 @@ app.get("/api", (req, res) => {
   res.json({ message: "SkillsBridge API", version: "1.0.0" });
 });
 
-// Export as Vercel serverless function (ONE function only!)
 export default app;
