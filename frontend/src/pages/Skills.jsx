@@ -17,7 +17,7 @@ const Skills = () => {
   });
   const [assessing, setAssessing] = useState(false);
   const [assessmentResult, setAssessmentResult] = useState(null);
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   useEffect(() => {
     fetchSkills();
@@ -40,7 +40,6 @@ const Skills = () => {
       setFormData({ skill_name: "", type: "HAS" });
       fetchSkills();
       
-      // If HAS skill, open assessment modal automatically
       if (response.data.needsAssessment) {
         setAssessmentModal({
           id: response.data.id,
@@ -67,7 +66,7 @@ const Skills = () => {
     e.preventDefault();
     setAssessing(true);
     try {
-      const response = await api.post("/api/assessment", {
+      const response = await api.post("/assessment", {
         skill_id: assessmentModal.id,
         skill_name: assessmentModal.skill_name,
         ...assessmentData
@@ -114,6 +113,8 @@ const Skills = () => {
     return colors[level] || "#6b7280";
   };
 
+  const isAr = language === "ar";
+
   return (
     <div className="container" style={{ padding: "2rem 1rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "2rem", flexWrap: "wrap", gap: "1rem" }}>
@@ -153,10 +154,10 @@ const Skills = () => {
             {formData.type === "HAS" && (
               <div style={{ padding: "1rem", backgroundColor: "rgba(99, 102, 241, 0.1)", borderRadius: "0.5rem", marginBottom: "1rem", borderLeft: "4px solid var(--primary-color)" }}>
                 <p style={{ fontSize: "0.9rem", color: "var(--primary-color)", fontWeight: "600", marginBottom: "0.5rem" }}>
-                  🤖 AI Assessment Required
+                  🤖 {isAr ? "تقييم الذكاء الاصطناعي مطلوب" : "AI Assessment Required"}
                 </p>
                 <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                  {t("language") === "ar" 
+                  {isAr 
                     ? "بعد إضافة المهارة، سيحدد الذكاء الاصطناعي مستواك بناءً على وصفك وخبرتك"
                     : "After adding the skill, AI will determine your level based on your description and experience"}
                 </p>
@@ -188,7 +189,7 @@ const Skills = () => {
                   className="btn btn-primary"
                   style={{ padding: "0.35rem 0.875rem", fontSize: "0.8rem" }}
                 >
-                   {t("language") === "ar" ? "تقييم المستوى" : "Assess Level"}
+                  {isAr ? "🤖 تقييم المستوى" : "🤖 Assess Level"}
                 </button>
               )}
             </div>
@@ -228,12 +229,11 @@ const Skills = () => {
         }}>
           <div className="card" style={{ maxWidth: "500px", width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
             {assessmentResult ? (
-              // Assessment Result View
               <>
                 <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
-                  <div style={{ fontSize: "4rem", marginBottom: "1rem" }}></div>
+                  <div style={{ fontSize: "4rem", marginBottom: "1rem" }}>🎯</div>
                   <h2 style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>
-                    {t("language") === "ar" ? "تم تقييم مستواك!" : "Your Level Has Been Assessed!"}
+                    {isAr ? "تم تقييم مستواك!" : "Your Level Has Been Assessed!"}
                   </h2>
                   <p style={{ color: "var(--text-secondary)" }}>{assessmentModal.skill_name}</p>
                 </div>
@@ -246,7 +246,7 @@ const Skills = () => {
                   marginBottom: "1.5rem"
                 }}>
                   <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>
-                    {t("language") === "ar" ? "مستواك المقترح" : "Your Assessed Level"}
+                    {isAr ? "مستواك المقترح" : "Your Assessed Level"}
                   </p>
                   <span
                     className="badge"
@@ -261,7 +261,7 @@ const Skills = () => {
                     {t(assessmentResult.level)}
                   </span>
                   <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.5rem" }}>
-                    {t("language") === "ar" ? "ثقة التقييم" : "Confidence"}: {assessmentResult.confidence}%
+                    {isAr ? "ثقة التقييم" : "Confidence"}: {assessmentResult.confidence}%
                   </p>
                 </div>
 
@@ -273,7 +273,7 @@ const Skills = () => {
                     marginBottom: "1.5rem"
                   }}>
                     <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "0.5rem", fontWeight: "600" }}>
-                      {t("language") === "ar" ? "التبرير" : "Justification"}:
+                      {isAr ? "التبرير" : "Justification"}:
                     </p>
                     <p style={{ fontSize: "0.9rem" }}>{assessmentResult.justification}</p>
                   </div>
@@ -288,15 +288,14 @@ const Skills = () => {
                   className="btn btn-primary"
                   style={{ width: "100%" }}
                 >
-                  {t("language") === "ar" ? "إغلاق" : "Close"}
+                  {isAr ? "إغلاق" : "Close"}
                 </button>
               </>
             ) : (
-              // Assessment Form
               <>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem" }}>
                   <h2 style={{ fontSize: "1.5rem" }}>
-                    {t("language") === "ar" ? "تقييم المستوى بالذكاء الاصطناعي" : "AI Skill Assessment"}
+                    {isAr ? "تقييم المستوى بالذكاء الاصطناعي" : "AI Skill Assessment"}
                   </h2>
                   <button
                     onClick={() => {
@@ -310,15 +309,15 @@ const Skills = () => {
                 </div>
 
                 <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem", fontSize: "0.9rem" }}>
-                  {t("language") === "ar"
-                    ? صف خبرتك في  وسيحدد الذكاء الاصطناعي مستواك
-                    : Describe your experience with  and AI will determine your level}
+                  {isAr
+                    ? "صف خبرتك في " + assessmentModal.skill_name + " وسيحدد الذكاء الاصطناعي مستواك"
+                    : "Describe your experience with " + assessmentModal.skill_name + " and AI will determine your level"}
                 </p>
 
                 <form onSubmit={handleAssessmentSubmit}>
                   <div className="form-group">
                     <label className="label">
-                      {t("language") === "ar" ? "صف خبرتك ومهاراتك" : "Describe your experience and skills"}
+                      {isAr ? "صف خبرتك ومهاراتك" : "Describe your experience and skills"}
                     </label>
                     <textarea
                       className="input"
@@ -326,15 +325,15 @@ const Skills = () => {
                       onChange={(e) => setAssessmentData({ ...assessmentData, description: e.target.value })}
                       rows={4}
                       required
-                      placeholder={t("language") === "ar"
+                      placeholder={isAr
                         ? "مثال: أستخدم Python منذ سنتين في تحليل البيانات وأعمل مع pandas وnumpy..."
-                        : "e.g., I've been using Python for 2 years in data analysis, working with pandas and numpy..."}
+                        : "e.g., I have been using Python for 2 years in data analysis, working with pandas and numpy..."}
                     />
                   </div>
 
                   <div className="form-group">
                     <label className="label">
-                      {t("language") === "ar" ? "سنوات الخبرة" : "Years of Experience"}
+                      {isAr ? "سنوات الخبرة" : "Years of Experience"}
                     </label>
                     <input
                       type="number"
@@ -350,16 +349,16 @@ const Skills = () => {
 
                   <div className="form-group">
                     <label className="label">
-                      {t("language") === "ar" ? "مشاريع بارزة (اختياري)" : "Notable Projects (optional)"}
+                      {isAr ? "مشاريع بارزة (اختياري)" : "Notable Projects (optional)"}
                     </label>
                     <textarea
                       className="input"
                       value={assessmentData.projects}
                       onChange={(e) => setAssessmentData({ ...assessmentData, projects: e.target.value })}
                       rows={3}
-                      placeholder={t("language") === "ar"
+                      placeholder={isAr
                         ? "اذكر أي مشاريع قمت بها..."
-                        : "Mention any projects you've worked on..."}
+                        : "Mention any projects you have worked on..."}
                     />
                   </div>
 
@@ -370,8 +369,8 @@ const Skills = () => {
                     disabled={assessing}
                   >
                     {assessing
-                      ? (t("language") === "ar" ? "جاري التقييم..." : "Assessing...")
-                      : (t("language") === "ar" ? "🤖 ابدأ التقييم" : "🤖 Start Assessment")}
+                      ? (isAr ? "جاري التقييم..." : "Assessing...")
+                      : (isAr ? "🤖 ابدأ التقييم" : "🤖 Start Assessment")}
                   </button>
                 </form>
               </>
