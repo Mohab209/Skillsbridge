@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { GoogleLogin } from "@react-oauth/google";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
 
@@ -9,7 +10,7 @@ const Signup = () => {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const { signup } = useAuth();
+  const { signup, googleLogin } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
 
@@ -25,6 +26,23 @@ const Signup = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGoogleSuccess = async (credentialResponse) => {
+    setError("");
+    setLoading(true);
+    try {
+      await googleLogin(credentialResponse);
+      navigate("/");
+    } catch (err) {
+      setError(err.response?.data?.message || "Google signup failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleError = () => {
+    setError("Google signup failed - please try again");
   };
 
   return (
@@ -77,6 +95,25 @@ const Signup = () => {
             {loading ? t("creatingAccount") : t("signUp")}
           </button>
         </form>
+        
+        <div style={{ textAlign: "center", margin: "1.5rem 0", color: "var(--text-secondary)", position: "relative" }}>
+          <span style={{ background: "var(--card-bg)", padding: "0 1rem", position: "relative", zIndex: 1 }}>
+            {t("language") === "ar" ? "أو" : "OR"}
+          </span>
+          <div style={{ position: "absolute", top: "50%", left: 0, right: 0, height: "1px", background: "var(--border-color)" }}></div>
+        </div>
+        
+        <div style={{ display: "flex", justifyContent: "center" }}>
+          <GoogleLogin
+            onSuccess={handleGoogleSuccess}
+            onError={handleGoogleError}
+            useOneTap
+            theme={document.documentElement.getAttribute("data-theme") === "dark" ? "filled_black" : "outline"}
+            text="signup_with"
+            locale={t("language") === "ar" ? "ar" : "en"}
+          />
+        </div>
+        
         <p style={{ textAlign: "center", marginTop: "1.5rem", color: "var(--text-secondary)" }}>
           {t("haveAccount")}{" "}
           <Link to="/login" style={{ color: "var(--primary-color)" }}>{t("signIn")}</Link>
