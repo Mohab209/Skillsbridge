@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import fetch from "node-fetch";
 
 dotenv.config();
 
@@ -64,7 +65,7 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.get("/api", (req, res) => {
-  res.json({ message: "SkillsBridge API", version: "1.0.0" });
+  res.json({ message: "SkillsBridge API", version: "2.0.0" });
 });
 
 app.post("/api/auth/register", async (req, res) => {
@@ -152,11 +153,10 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
-// User Skills - ?? aliases ???? ??? Frontend
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
-      "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type, us.ID FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
+      "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
       [req.userId]
     );
     res.json({ success: true, skills: skills });
@@ -198,26 +198,117 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// Matches - ?? aliases
+// ============ AI SEMANTIC MATCHING ============
+// ?????? GLM API ???? ?????? ??????? ??? skills
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
+    // 1. Get user's skills (HAS)
     const [userSkills] = await db.query(
-      "SELECT s.Skill_Name as skill_name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
+      "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS'",
       [req.userId]
     );
+    
     if (userSkills.length === 0) return res.json({ success: true, matches: [] });
-    const skillNames = userSkills.map(function(s) { return s.skill_name; });
-    const [matches] = await db.query(
-      "SELECT DISTINCT u.User_ID as id, u.Name as name, u.Email as email, s.Skill_Name as skill_name, us.level as skill_level FROM users u JOIN user_skills us ON u.User_ID = us.User_ID JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE u.User_ID != ? AND s.Skill_Name IN (?) AND us.Type = 'WANTS' ORDER BY u.Name",
-      [req.userId, skillNames]
+    
+    // 2. Get all users who want skills (WANTS)
+    const [allWants] = await db.query(
+      SELECT u.User_ID, u.Name, u.Email, s.Skill_Name as wanted_skill, us.level as wanted_level
+       FROM users u
+       JOIN user_skills us ON u.User_ID = us.User_ID
+       JOIN skills s ON us.Skill_ID = s.Skill_ID
+       WHERE u.User_ID != ? AND us.Type = 'WANTS',
+      [req.userId]
     );
+    
+    if (allWants.length === 0) return res.json({ success: true, matches: [] });
+    
+    // 3. Use GLM AI for semantic matching
+    const userSkillList = userSkills.map(s => s.Skill_Name).join(", ");
+    const wantsList = allWants.map(w => ${w.User_ID}:).join("; ");
+    
+    const prompt = You are a skill matching system. Match skills based on SEMANTIC SIMILARITY (meaning, not exact text).
+
+User HAS these skills: []
+
+Other users WANT these skills (format: UserID:SkillName):
+
+
+For each wanted skill, determine if it semantically matches any of the user's skills.
+Consider:
+- Same skill with different names (e.g., "JS" = "JavaScript", "ML" = "Machine Learning")
+- Subset/superset relationships (e.g., "Python" matches "Python for Data Analysis")
+- Related domains (e.g., "React" matches "Frontend Development")
+- Different spellings (e.g., "PostgreSQL" = "Postgres")
+
+Return ONLY a JSON array (no markdown, no code blocks) with this exact format:
+[{"userId": 2, "score": 85, "reason": "Python matches Python for Data Analysis"}]
+
+Score should be 0-100. Only include matches with score >= 50.
+If no matches, return empty array [].;
+
+    let aiMatches = [];
+    
+    try {
+      const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + process.env.GLM_API_KEY,
+        },
+        body: JSON.stringify({
+          model: "glm-4-flash",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.3,
+        }),
+      });
+      
+      const data = await response.json();
+      const content = data.choices[0].message.content.trim();
+      
+      // Extract JSON from response (handle markdown code blocks)
+      const jsonMatch = content.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        aiMatches = JSON.parse(jsonMatch[0]);
+      }
+    } catch (aiError) {
+      console.error("AI matching failed, using fallback:", aiError.message);
+      // Fallback: simple word overlap matching
+      const userWords = userSkillList.toLowerCase().split(/[\s,]+/);
+      aiMatches = allWants.map(w => {
+        const wantWords = w.wanted_skill.toLowerCase().split(/[\s,]+/);
+        const overlap = wantWords.filter(word => 
+          userWords.some(uw => uw.includes(word) || word.includes(uw))
+        ).length;
+        const score = (overlap / Math.max(wantWords.length, 1)) * 100;
+        return score >= 50 ? { userId: w.User_ID, score: Math.round(score), reason: "Word overlap" } : null;
+      }).filter(Boolean);
+    }
+    
+    // 4. Merge AI results with user data
+    const matches = aiMatches.map(aiMatch => {
+      const userData = allWants.find(w => w.User_ID === aiMatch.userId);
+      if (!userData) return null;
+      return {
+        id: userData.User_ID,
+        name: userData.Name,
+        email: userData.Email,
+        skill_name: userData.wanted_skill,
+        skill_level: userData.wanted_level,
+        similarity_score: aiMatch.score,
+        match_reason: aiMatch.reason
+      };
+    }).filter(Boolean);
+    
+    // Sort by score
+    matches.sort((a, b) => b.similarity_score - a.similarity_score);
+    
     res.json({ success: true, matches: matches });
   } catch (error) {
+    console.error("Match error:", error);
     res.status(500).json({ message: "Failed to find matches", error: error.message });
   }
 });
 
-// Chat - ?? aliases
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
@@ -280,11 +371,21 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
 
 app.post("/api/assessment", authenticateToken, async (req, res) => {
   try {
-    const { skill_name } = req.body;
-    res.json({
-      success: true,
-      assessment: "AI assessment feature coming soon for: " + skill_name
+    const { skill_name, description } = req.body;
+    const prompt = Assess this skill and provide proficiency level:  - ;
+    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + process.env.GLM_API_KEY,
+      },
+      body: JSON.stringify({
+        model: "glm-4-flash",
+        messages: [{ role: "user", content: prompt }],
+      }),
     });
+    const data = await response.json();
+    res.json({ success: true, assessment: data.choices[0].message.content });
   } catch (error) {
     res.status(500).json({ message: "Assessment failed", error: error.message });
   }
