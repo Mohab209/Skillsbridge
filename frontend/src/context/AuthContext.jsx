@@ -38,8 +38,17 @@ export const AuthProvider = ({ children }) => {
     return userData;
   };
 
-  const googleLogin = async (token) => {
-    const response = await api.post("/auth/google", { token });
+  const googleLogin = async (credentialResponse) => {
+    // Decode the JWT token from Google
+    const token = credentialResponse.credential;
+    const payload = JSON.parse(atob(token.split('.')[1]));
+    
+    const response = await api.post("/auth/google", {
+      token: token,
+      email: payload.email,
+      name: payload.name
+    });
+    
     const { token: jwtToken, user: userData } = response.data;
     localStorage.setItem("token", jwtToken);
     localStorage.setItem("user", JSON.stringify(userData));

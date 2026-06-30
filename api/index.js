@@ -3,6 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import jwt from "jsonwebtoken";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -26,7 +27,21 @@ const db = mysql.createPool({
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
 });
 
-const authenticateToken = async (req, res, next) => {
+// Simple password hash using crypto (???? bcrypt)
+const hashPassword = async (password) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
+  return ${salt}:;
+};
+
+const verifyPassword = async (password, stored) => {
+  const [salt, hash] = stored.split(':');
+  const newHash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
+  return hash === newHash;
+};
+
+// Auth middleware
+const authenticateToken = (req, res, next) => {
   const authHeader = req.headers["authorization"];
   const token = authHeader && authHeader.split(" ")[1];
   if (!token) return res.status(401).json({ message: "Access token required" });
@@ -39,6 +54,7 @@ const authenticateToken = async (req, res, next) => {
   }
 };
 
+// Health check
 app.get("/api/health", async (req, res) => {
   try {
     await db.query("SELECT 1");
@@ -52,6 +68,7 @@ app.get("/api", (req, res) => {
   res.json({ message: "SkillsBridge API", version: "1.0.0" });
 });
 
+// Register
 app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
@@ -61,8 +78,7 @@ app.post("/api/auth/register", async (req, res) => {
     const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
     
-    const bcrypt = await import("bcrypt");
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await hashPassword(password);
     const [result] = await db.query(
       "INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)",
       [email, hashedPassword, name]
@@ -79,6 +95,7 @@ app.post("/api/auth/register", async (req, res) => {
   }
 });
 
+// Login
 app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -92,8 +109,7 @@ app.post("/api/auth/login", async (req, res) => {
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
     const user = users[0];
     
-    const bcrypt = await import("bcrypt");
-    const isValid = await bcrypt.compare(password, user.Password_Hash);
+    const isValid = await verifyPassword(password, user.Password_Hash);
     if (!isValid) return res.status(401).json({ message: "Invalid credentials" });
     
     const token = jwt.sign({ id: user.User_ID }, process.env.JWT_SECRET, { expiresIn: "7d" });
@@ -108,20 +124,13 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
+// Google Login (???? - ???? google-auth-library)
 app.post("/api/auth/google", async (req, res) => {
   try {
-    const { token } = req.body;
-    if (!token) return res.status(400).json({ message: "Token required" });
-    
-    const { OAuth2Client } = await import("google-auth-library");
-    const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
-    
-    const ticket = await googleClient.verifyIdToken({
-      idToken: token,
-      audience: process.env.GOOGLE_CLIENT_ID
-    });
-    const payload = ticket.getPayload();
-    const { email, name, picture } = payload;
+    const { token, email, name } = req.body;
+    if (!email || !name) {
+      return res.status(400).json({ message: "Email and name required" });
+    }
     
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email]);
     let userId;
@@ -139,7 +148,7 @@ app.post("/api/auth/google", async (req, res) => {
     res.json({
       success: true,
       token: jwtToken,
-      user: { id: userId, email, name, picture }
+      user: { id: userId, email, name }
     });
   } catch (error) {
     console.error("Google login error:", error);
@@ -147,6 +156,7 @@ app.post("/api/auth/google", async (req, res) => {
   }
 });
 
+// User Skills
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
@@ -195,6 +205,7 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
+// Matches
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [userSkills] = await db.query(
@@ -220,6 +231,7 @@ app.get("/api/match", authenticateToken, async (req, res) => {
   }
 });
 
+// Chat
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
@@ -288,9 +300,10 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
+// Assessment
 app.post("/api/assessment", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, description } = req.body;
+    const { skill_name } = req.body;
     res.json({
       success: true,
       assessment: "AI assessment feature coming soon for: " + skill_name
