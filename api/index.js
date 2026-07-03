@@ -1,3 +1,63 @@
+﻿
+async function validateSkillWithAI(skillName) {
+
+  const prompt = `
+Determine whether the following input is a real learnable skill.
+
+Skill:
+${skillName}
+
+Rules:
+- Reject gibberish
+- Reject random text
+- Reject drinks
+- Reject objects
+- Reject meaningless entries
+
+Accept:
+- Technical skills
+- Programming skills
+- Design skills
+- Marketing skills
+- Business skills
+- Academic skills
+- Language skills
+
+Normalize the skill name.
+
+Return JSON only:
+
+{
+  "is_valid": true,
+  "normalized_name": ""
+}
+`;
+
+  try {
+
+    const aiResponse = await callGLMAPI(prompt);
+    const result = extractJSON(aiResponse);
+
+    if (!result) {
+      return {
+        is_valid: true,
+        normalized_name: skillName.trim()
+      };
+    }
+
+    return result;
+
+  } catch {
+
+    return {
+      is_valid: true,
+      normalized_name: skillName.trim()
+    };
+
+  }
+}
+
+
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
@@ -252,7 +312,7 @@ app.post("/api/user-skills", authenticateToken, async (req, res) => {
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name]);
     let skillId;
     if (skill.length === 0) {
-      const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [skill_name]);
+      const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [normalizedSkill]);
       skillId = result.insertId;
     } else {
       skillId = skill[0].Skill_ID;
@@ -294,7 +354,27 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
       return res.status(400).json({ message: "Skill name required" });
     }
     
-    const prompt = `Create a technical assessment quiz for: ${skill_name}
+    const prompt = `You are an expert assessor.
+
+Skill:
+${skill_name}
+
+STEP 1:
+Identify 5 core competencies required for this skill.
+
+STEP 2:
+Generate one realistic scenario-based question for each competency.
+
+Rules:
+
+- No generic questions
+- No definitions
+- No "What is X?"
+- Test practical ability
+- Use real-world scenarios
+- Questions must be different
+
+Respond with JSON only:
 
 Generate 4 CLEAR and UNAMBIGUOUS questions:
 
@@ -827,3 +907,4 @@ app.get("/api/analytics/export", async (req, res) => {
 
 
 export default app;
+
