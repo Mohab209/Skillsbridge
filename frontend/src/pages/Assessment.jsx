@@ -4,7 +4,7 @@ import api from "../api/api.js";
 const Assessment = () => {
   const [skillName, setSkillName] = useState("");
   const [quizQuestions, setQuizQuestions] = useState([]);
-  const [userAnswers, setUserAnswers] = useState({}); // لحفظ إجابات الاختياري والمقالي
+  const [userAnswers, setUserAnswers] = useState({}); 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [quizStarted, setQuizStarted] = useState(false);
@@ -14,9 +14,8 @@ const Assessment = () => {
   useEffect(() => {
     if (!quizStarted) return;
 
-    const handleContextMenu = (e) => e.preventDefault(); // منع كليك يمين
+    const handleContextMenu = (e) => e.preventDefault(); 
     const handleKeyDown = (e) => {
-      // منع Ctrl+C, Ctrl+A, Ctrl+U, F12
       if (
         (e.ctrlKey && (e.key === "c" || e.key === "a" || e.key === "u")) ||
         e.key === "F12"
@@ -41,11 +40,15 @@ const Assessment = () => {
     setErrorMessage("");
     setEvaluationResult(null);
     try {
-      // استدعاء رابط توليد الأسئلة الجديد المربوط بـ Groq
+      // استدعاء مسار جلب الأسئلة مباشرة
       const response = await api.post("/assessment/questions", { skill_name: skillName });
       
       if (response.data.success && response.data.quiz?.questions) {
         setQuizQuestions(response.data.quiz.questions);
+        // تحديث اسم المهارة بالاسم المعياري المنظف من الـ AI
+        if (response.data.validated_name) {
+          setSkillName(response.data.validated_name);
+        }
         setQuizStarted(true);
         setUserAnswers({});
       } else {
@@ -53,11 +56,11 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Quiz generation failed:", error);
-      // إذا رفض السيرفر المهارة لأنها غير منطقية (مثل Eating رجعت 400)
+      // ظهور الخطأ فوراً لو دخل Eating أو مهارة مرفوضة (تم إرجاع 400 من السيرفر)
       if (error.response && error.response.data?.message) {
         setErrorMessage(error.response.data.message);
       } else {
-        setErrorMessage("An error occurred while generating the quiz. Please try again.");
+        setErrorMessage("This skill cannot be tested. Please try a different professional skill.");
       }
     } finally {
       setLoading(false);
@@ -66,27 +69,27 @@ const Assessment = () => {
 
   // ============ تسجيل إجابة المستخدم ============
   const handleSelectOption = (questionIndex, optionLetter) => {
-    setUserAnswers({
-      ...userAnswers,
+    setUserAnswers(prev => ({
+      ...prev,
       [questionIndex]: optionLetter,
-    });
+    }));
   };
 
   const handleEssayChange = (questionIndex, textValue) => {
-    setUserAnswers({
-      ...userAnswers,
+    setUserAnswers(prev => ({
+      ...prev,
       [questionIndex]: textValue,
-    });
+    }));
   };
 
   // ============ تسليم الامتحان وتقييمه ============
   const handleSubmitQuiz = async () => {
     setLoading(true);
+    setErrorMessage("");
     try {
       let correctCount = 0;
       let mcqCount = 0;
 
-      // حساب نتيجة الأسئلة الاختيارية الـ 3 تلقائياً في الفرونت إند
       quizQuestions.forEach((q, index) => {
         if (q.type === "mcq") {
           mcqCount++;
@@ -96,9 +99,9 @@ const Assessment = () => {
         }
       });
 
-      const scorePercentage = Math.round((correctCount / mcqCount) * 100);
+      const scorePercentage = mcqCount > 0 ? Math.round((correctCount / mcqCount) * 100) : 100;
 
-      // إرسال البيانات للـ Backend لحفظ النتيجة وتحديث مستوى المهارة
+      // إرسال التقييم النهائي لحفظ المهارة في الداتابيز بعد اجتياز الامتحان بنجاح
       const response = await api.post("/assessment/evaluate-quiz", {
         skill_name: skillName,
         answers: userAnswers,
@@ -112,7 +115,7 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Evaluation failed:", error);
-      setErrorMessage("Failed to evaluate your quiz.");
+      setErrorMessage("Failed to submit and save your quiz result.");
     } finally {
       setLoading(false);
     }
@@ -124,8 +127,8 @@ const Assessment = () => {
       <p style={{ color: "var(--text-secondary)", marginBottom: "2rem" }}>Test your knowledge with an automated dynamic quiz</p>
 
       {errorMessage && (
-        <div style={{ padding: "1rem", backgroundColor: "#ffdddd", color: "#d8000c", borderRadius: "0.5rem", marginBottom: "1.5rem" }}>
-          {errorMessage}
+        <div style={{ padding: "1rem", backgroundColor: "#ffdddd", color: "#d8000c", borderRadius: "0.5rem", marginBottom: "1.5rem", fontWeight: "bold" }}>
+          ⚠️ {errorMessage}
         </div>
       )}
 
@@ -145,7 +148,7 @@ const Assessment = () => {
               />
             </div>
             <button type="submit" className="btn btn-primary" style={{ width: "100%" }} disabled={loading}>
-              {loading ? "Generating Quiz..." : "Start Quiz"}
+              {loading ? "Checking & Generating Quiz..." : "Start Quiz"}
             </button>
           </form>
         </div>
@@ -161,11 +164,11 @@ const Assessment = () => {
                 Q{index + 1}: {q.question}
               </h3>
 
-              {/* إذا كان السؤال اختيار من متعدد MCQ */}
-              {q.type === "mcq" ? (
+              {/* إذا كان السؤال خيارات متعددة MCQ */}
+              {q.type === "mcq" && q.options && q.options.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                   {q.options.map((option, optIdx) => {
-                    const letter = option.trim().charAt(0).toUpperCase(); // بياخد حرف A أو B أو C أو D
+                    const letter = option.trim().charAt(0).toUpperCase(); 
                     const isSelected = userAnswers[index] === letter;
                     return (
                       <button
@@ -176,8 +179,8 @@ const Assessment = () => {
                           textAlign: "left",
                           padding: "0.75rem 1rem",
                           borderRadius: "0.375rem",
-                          border: isSelected ? "2px solid var(--btn-primary, #0070f3)" : "1px solid var(--border, #ccc)",
-                          backgroundColor: isSelected ? "var(--bg-highlight, #e6f7ff)" : "transparent",
+                          border: isSelected ? "2px solid #0070f3" : "1px solid #ccc",
+                          backgroundColor: isSelected ? "#e6f7ff" : "transparent",
                           cursor: "pointer",
                           fontSize: "0.95rem"
                         }}
@@ -188,15 +191,15 @@ const Assessment = () => {
                   })}
                 </div>
               ) : (
-                /* إذا كان السؤال مقالي أو كود للتحدي Coding / Essay */
-                <div>
+                /* لضمان ظهور التكست بوكس دائماً لأي سؤال مقالي أو برمجي كود */
+                <div style={{ marginTop: "0.5rem" }}>
                   <textarea
                     className="input"
                     rows={6}
-                    placeholder={skillName.toLowerCase().includes("python") || skillName.toLowerCase().includes("javascript") || skillName.toLowerCase().includes("react") ? "Write your code snippet here..." : "Type your descriptive answer here..."}
+                    placeholder="Type your answer or paste your code snippet here..."
                     value={userAnswers[index] || ""}
                     onChange={(e) => handleEssayChange(index, e.target.value)}
-                    style={{ fontFamily: "monospace", fontSize: "0.9rem" }}
+                    style={{ fontFamily: "monospace", fontSize: "0.95rem", width: "100%", padding: "0.7rem", borderRadius: "0.375rem", border: "1px solid #ccc" }}
                   />
                 </div>
               )}
@@ -210,35 +213,35 @@ const Assessment = () => {
             onClick={handleSubmitQuiz}
             disabled={loading}
           >
-            {loading ? "Submitting..." : "Submit Quiz"}
+            {loading ? "Submitting Assessment..." : "Submit Quiz"}
           </button>
         </div>
       )}
 
       {evaluationResult && (
         <div className="card" style={{ maxWidth: "600px", margin: "0 auto", textAlign: "center", padding: "3rem 2rem" }}>
-          <h2 style={{ fontSize: "2rem", color: "green", marginBottom: "1rem" }}>Quiz Completed!</h2>
+          <h2 style={{ fontSize: "2rem", color: "green", marginBottom: "1rem" }}>Quiz Saved!</h2>
           <p style={{ fontSize: "1.2rem", marginBottom: "1.5rem" }}>
             Your calculated level for <strong>{skillName}</strong> is:
           </p>
           <div style={{ 
             display: "inline-block", 
             padding: "0.5rem 2rem", 
-            backgroundColor: "var(--bg-secondary, #f0f0f0)", 
+            backgroundColor: "#f0f0f0", 
             fontSize: "1.5rem", 
             fontWeight: "bold", 
             borderRadius: "2rem",
             textTransform: "uppercase",
-            color: "var(--btn-primary, #0070f3)",
+            color: "#0070f3",
             marginBottom: "1.5rem"
           }}>
             {evaluationResult.level}
           </div>
           <p style={{ color: "var(--text-secondary)" }}>
-            Score based on objective questions: {evaluationResult.score}% ({evaluationResult.total_points})
+            Objective Score: {evaluationResult.score}% ({evaluationResult.total_points})
           </p>
-          <p style={{ marginTop: "1rem", fontStyle: "italic", color: "var(--text-secondary)" }}>
-            *Your practical open-ended code/essay answer has been recorded for review.
+          <p style={{ marginTop: "1rem", fontStyle: "italic", color: "var(--text-secondary)", fontSize: "0.85rem" }}>
+            *Your practical answer has been recorded successfully in your profile.
           </p>
           <button 
             className="btn btn-secondary" 

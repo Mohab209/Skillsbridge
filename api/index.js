@@ -254,8 +254,19 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
 
-    console.log(`Generating mixed quiz using ${AI_MODEL} for skill: ${skill_name}`);
+    // 1. الفحص الصارم أولاً قبل أي شيء لمنع توليد أسئلة للمهارات العبثية
+    const aiValidated = await validateSkillWithAI(skill_name);
+    if (!aiValidated || aiValidated.is_valid === false) {
+      return res.status(400).json({ 
+        success: false, 
+        message: `"${skill_name}" is not recognized as a valid professional or testable skill. Please enter a real skill.` 
+      });
+    }
 
+    const finalSkillName = aiValidated.normalized_name || skill_name.trim();
+    console.log(`Generating mixed quiz using ${AI_MODEL} for skill: ${finalSkillName}`);
+
+    // 2. توليد الأسئلة للمهارة المقبولة فقط
     const chatCompletion = await groq.chat.completions.create({
       messages: [
         { 
@@ -264,9 +275,9 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
         },
         { 
           role: "user", 
-          content: `Generate a dynamic quiz for the skill "${skill_name}" containing exactly 4 questions:
+          content: `Generate a dynamic quiz for the skill "${finalSkillName}" containing exactly 4 questions:
           - The first 3 questions MUST be multiple-choice ("type": "mcq").
-          - The 4th question MUST be a practical open-ended question ("type": "coding_essay"). If the skill is technical/programming, make it a coding challenge. If it is a soft skill or theoretical, make it a descriptive situational essay question.
+          - The 4th question MUST be a practical open-ended question ("type": "essay"). If technical, make it a coding challenge. If theoretical, make it a descriptive situational essay question.
 
           Return exact JSON structure:
           {
@@ -281,10 +292,10 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
                 "difficulty": "intermediate"
               },
               {
-                "type": "coding_essay",
+                "type": "essay",
                 "question": "Write a function that... / Explain how you would handle...",
                 "options": [],
-                "correct_answer": "Provide a sample ideal answer, key keywords, or solution code here",
+                "correct_answer": "Provide a sample ideal answer",
                 "explanation": "What grading criteria should look for",
                 "topic": "Practical Application",
                 "difficulty": "advanced"
@@ -305,7 +316,7 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
       return res.status(502).json({ success: false, message: "Groq AI could not compile questions directly." });
     }
 
-    res.json({ success: true, quiz: quizData });
+    res.json({ success: true, quiz: quizData, validated_name: finalSkillName });
   } catch (error) {
     console.error("Groq Quiz Error:", error);
     res.status(502).json({ success: false, message: "AI service failed or timed out. Please try again." });
