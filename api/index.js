@@ -150,7 +150,7 @@ function getOptimizedFallbackQuiz(skillName, level) {
 
 // ==================== مسارات التحقق والمصادقة المرنة (Flexible Auth Routes) ====================
 
-// 1. إنشاء حساب جديد (Signup) - يدعم كلا الهيكلين القديم والجديد لقاعدة البيانات
+// 1. إنشاء حساب جديد (Signup)
 app.post("/api/auth/signup", async (req, res) => {
   const name = req.body.name || req.body.Name;
   const email = req.body.email || req.body.Email;
@@ -167,14 +167,12 @@ app.post("/api/auth/signup", async (req, res) => {
 
     let insertId;
     try {
-      // محاولة الإدخال بالجدول المطور (الذي يحتوي على Password_Hash)
       const [result] = await db.query(
         "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
         [name, email, hash, salt]
       );
       insertId = result.insertId;
     } catch (dbErr) {
-      // حماية احتياطية: إذا كان جدولك القديم يحتوي فقط على حقل Password عادي
       const [result] = await db.query(
         "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
         [name, email, password]
@@ -190,9 +188,8 @@ app.post("/api/auth/signup", async (req, res) => {
   }
 });
 
-// 2. تسجيل الدخول التقليدي (Login) - مرن ومقاوم للخطأ 400 وحالة الأحرف
+// 2. تسجيل الدخول التقليدي (Login)
 app.post("/api/auth/login", async (req, res) => {
-  // قراءة الحقول سواء أُرسلت صغبرة أو كبيرة من الفرونت إند
   const email = req.body.email || req.body.Email;
   const password = req.body.password || req.body.Password;
 
@@ -201,26 +198,20 @@ app.post("/api/auth/login", async (req, res) => {
   }
 
   try {
-    // البحث عن المستخدم مع تجاهل حالة أحرف الإيميل لضمان المطابقة دائمًا
     const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
     if (users.length === 0) {
       return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
     }
 
     const user = users[0];
-    
-    // استخراج كلمة المرور المخزنة أيًا كان اسم العمود بجدولك (Password أو Password_Hash)
     const storedPassword = user.Password || user.Password_Hash || user.password || user.password_hash;
     const storedSalt = user.Salt || user.salt;
 
     let isPasswordCorrect = false;
 
-    // فحص الطريقة 1: المقارنة المباشرة (إذا كانت مخزنة كنص واضح Plain Text في مشروعك القديم)
     if (password === storedPassword) {
       isPasswordCorrect = true;
-    } 
-    // فحص الطريقة 2: التشفير المتقدم pbkdf2 بوجود الـ Salt
-    else if (storedSalt) {
+    } else if (storedSalt) {
       const hash = crypto.pbkdf2Sync(password, storedSalt, 1000, 64, "sha512").toString("hex");
       if (hash === storedPassword) {
         isPasswordCorrect = true;
@@ -231,9 +222,7 @@ app.post("/api/auth/login", async (req, res) => {
       return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
     }
 
-    // جلب المعرف الصحيح للمستخدم (User_ID أو id)
     const userId = user.User_ID || user.id || user.ID;
-
     const token = jwt.sign(
       { id: userId, email: user.Email || user.email }, 
       process.env.JWT_SECRET || "supersecretkey", 
@@ -243,27 +232,29 @@ app.post("/api/auth/login", async (req, res) => {
     res.json({ 
       success: true, 
       token, 
-      user: { 
-        id: userId, 
-        name: user.Name || user.name, 
-        email: user.Email || user.email 
-      } 
+      user: { id: userId, name: user.Name || user.name, email: user.Email || user.email } 
     });
-
   } catch (error) {
     console.error("Login Error:", error);
-    res.status(500).json({ error: "حدث خطأ داخلي في السيرفر أثناء تسجيل الدخول" });
+    res.status(500).json({ error: "حدث خطأ داخلي في السيرفر" });
   }
 });
 
-// 3. تسجيل الدخول عبر جوجل (Google Login) - مرن ومتوافق
+// 3. تسجيل الدخول عبر جوجل (Google Login) - حل ذكي ومرن لاستخراج التوكن
 app.post("/api/auth/google", async (req, res) => {
-  const { credential } = req.body;
-  if (!credential) return res.status(400).json({ error: "رمز Google مطلوب" });
+  // فحص كافة الاحتمالات التي قد يرسل بها الفرونت إند رمز التحقق لحل مشكلة الـ 400
+  const credential = req.body.credential || 
+                     req.body.Credential || 
+                     (req.body.credentialResponse && req.body.credentialResponse.credential) ||
+                     req.body.token;
+
+  if (!credential) {
+    return res.status(400).json({ error: "رمز Google مطلوب ومفقود من الطلب" });
+  }
 
   try {
     const payload = jwt.decode(credential);
-    if (!payload) return res.status(400).json({ error: "فشل التحقق من حساب جوجل" });
+    if (!payload) return res.status(400).json({ error: "فشل التحقق من حساب جوجل (فشل فك الرمز)" });
 
     const { name, email } = payload;
 
@@ -294,8 +285,61 @@ app.post("/api/auth/google", async (req, res) => {
     const token = jwt.sign({ id: userId, email: user.Email || user.email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
     res.json({ success: true, token, user: { id: userId, name: user.Name || user.name, email: user.Email || user.email } });
   } catch (error) {
-    console.error(error);
+    console.error("Google Login Error:", error);
     res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول بجوجل" });
+  }
+});
+
+// ==================== مسارات الـ Analytics (حل مشكلة الـ 404 لـ track) ====================
+
+app.post("/api/analytics/track", async (req, res) => {
+  const { event, properties, session_id, user_id } = req.body;
+  
+  try {
+    // إدخال الحدث في جدول الأحداث لحفظ تحليلات الفرونت إند ومنع أخطاء الـ 404
+    await db.query(
+      "INSERT INTO analytics_events (event_name, session_id, user_id, properties) VALUES (?, ?, ?, ?)",
+      [event, session_id, user_id || null, JSON.stringify(properties || {})]
+    );
+    res.json({ success: true });
+  } catch (error) {
+    // صامت لحماية تجربة المستخدم في حال عدم اكتمال جدول قواعد بيانات التحليلات
+    res.json({ success: false, note: "Event received but db skip" });
+  }
+});
+
+app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
+  const { type } = req.query;
+  const data = {};
+
+  try {
+    if (type === "all" || type === "pages") {
+      const [pages] = await db.query("SELECT * FROM page_views_summary ORDER BY view_count DESC");
+      data.pages = pages;
+    }
+    
+    if (type === "all" || type === "users") {
+      const [users] = await db.query(
+        `SELECT u.User_ID, u.Name, u.Email, COUNT(DISTINCT ae.session_id) as sessions, COUNT(ae.id) as total_events, MAX(ae.created_at) as last_activity
+         FROM users u LEFT JOIN analytics_events ae ON u.User_ID = ae.user_id
+         GROUP BY u.User_ID ORDER BY last_activity DESC`
+      );
+      data.users = users;
+    }
+    
+    if (type === "all" || type === "skills") {
+      const [skills] = await db.query(
+        `SELECT s.Skill_Name, COUNT(us.ID) as total_users, SUM(CASE WHEN us.Type = 'HAS' THEN 1 ELSE 0 END) as has_count, SUM(CASE WHEN us.Type = 'WANTS' THEN 1 ELSE 0 END) as wants_count
+         FROM skills s JOIN user_skills us ON s.Skill_ID = us.Skill_ID
+         GROUP BY s.Skill_ID ORDER BY total_users DESC`
+      );
+      data.skills = skills;
+    }
+
+    res.json(data);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "فشل جلب بيانات لوحة التحليلات" });
   }
 });
 
@@ -352,43 +396,6 @@ app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "فشل بناء الاختبار" });
-  }
-});
-
-// ==================== مسارات التحليلات (Analytics Dashboard) ====================
-
-app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
-  const { type } = req.query;
-  const data = {};
-
-  try {
-    if (type === "all" || type === "pages") {
-      const [pages] = await db.query("SELECT * FROM page_views_summary ORDER BY view_count DESC");
-      data.pages = pages;
-    }
-    
-    if (type === "all" || type === "users") {
-      const [users] = await db.query(
-        `SELECT u.User_ID, u.Name, u.Email, COUNT(DISTINCT ae.session_id) as sessions, COUNT(ae.id) as total_events, MAX(ae.created_at) as last_activity
-         FROM users u LEFT JOIN analytics_events ae ON u.User_ID = ae.user_id
-         GROUP BY u.User_ID ORDER BY last_activity DESC`
-      );
-      data.users = users;
-    }
-    
-    if (type === "all" || type === "skills") {
-      const [skills] = await db.query(
-        `SELECT s.Skill_Name, COUNT(us.ID) as total_users, SUM(CASE WHEN us.Type = 'HAS' THEN 1 ELSE 0 END) as has_count, SUM(CASE WHEN us.Type = 'WANTS' THEN 1 ELSE 0 END) as wants_count
-         FROM skills s JOIN user_skills us ON s.Skill_ID = us.Skill_ID
-         GROUP BY s.Skill_ID ORDER BY total_users DESC`
-      );
-      data.skills = skills;
-    }
-
-    res.json(data);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "فشل جلب بيانات لوحة التحليلات" });
   }
 });
 
