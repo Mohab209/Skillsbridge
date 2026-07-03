@@ -17,7 +17,7 @@ app.use(cors({
 }));
 app.use(express.json());
 
-// الاتصال بقاعدة البيانات (MySQL Pool)
+// - الاتصال بقاعدة البيانات (MySQL Pool)
 const db = mysql.createPool({
   host: process.env.DB_HOST,
   port: parseInt(process.env.DB_PORT || "3306", 10),
@@ -87,7 +87,7 @@ const callGLMAPI = async (prompt) => {
       body: JSON.stringify({
         model: "glm-4-flash",
         messages: [{ role: "user", content: prompt }],
-        temperature: 0.2, // درجة حرارة منخفضة لضمان الالتزام الشديد بالقواعد والـ JSON
+        temperature: 0.2, // درجة حرارة منخفضة لضمان الالتزام الشديد بالقواعد والـ JSON والرد بسرعة
         response_format: { type: "json_object" } // ميزة إجبار الموديل على إخراج JSON خالص
       }),
     });
@@ -130,7 +130,7 @@ async function validateSkillWithAI(skillName) {
 
 // ============ HEALTH & HOME ROUTES ============
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge API Server Backend!", version: "4.5.0" });
+  res.json({ message: "Welcome to SkillsBridge API Server Backend!", version: "5.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -277,58 +277,51 @@ app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, asyn
   }
 });
 
-// ============ QUIZ GENERATION (تحديث صارم بالـ JSON) ============
+// ============ QUIZ GENERATION (امتحان دايركت 100% من الـ AI بدون fallback) ============
 app.post(["/api/assessment/questions", "/assessment/questions"], authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
+    // برومبت سريع ومباشر ومختصر جداً لتقليل وقت استجابة الـ AI ومنع الـ Timeout
     const prompt = `
-You are an expert technical assessor.
-Generate a high-quality professional quiz for the skill: "${skill_name}".
-The quiz must contain exactly 4 multiple-choice questions (MCQs).
-
-You MUST return a JSON object with a single key "questions" holding an array of 4 objects.
-Each question object MUST strictly follow this structure:
+Generate a quiz for skill: "${skill_name}" with exactly 4 multiple-choice questions.
+Return ONLY a JSON object matching this structure:
 {
-  "type": "mcq",
-  "question": "The question text here?",
-  "options": ["A) Choice one", "B) Choice two", "C) Choice three", "D) Choice four"],
-  "correct_answer": "A", 
-  "explanation": "Brief reasoning why this option is correct.",
-  "topic": "Subtopic name",
-  "difficulty": "intermediate"
+  "questions": [
+    {
+      "type": "mcq",
+      "question": "Question text?",
+      "options": ["A) Choice 1", "B) Choice 2", "C) Choice 3", "D) Choice 4"],
+      "correct_answer": "A",
+      "explanation": "Why correct",
+      "topic": "Topic",
+      "difficulty": "intermediate"
+    }
+  ]
 }
-
-Note: "correct_answer" must be just the letter representing the correct choice (e.g., "A", "B", "C", or "D").
-Return ONLY the raw JSON object. No markdown wrappers.
+Note: "correct_answer" must be exactly "A", "B", "C", or "D". Do not include markdown wrappers like \`\`\`json.
 `;
 
     const aiResponse = await callGLMAPI(prompt);
-    let quizData = aiResponse ? extractJSON(aiResponse) : null;
+    const quizData = aiResponse ? extractJSON(aiResponse) : null;
     
+    // إذا فشل الـ AI في إرجاع الأسئلة، نرسل خطأ صريح للفرونت إند بدلاً من إرسال أسئلة احتياطية
     if (!quizData || !quizData.questions || quizData.questions.length === 0) {
-      quizData = {
-        questions: [
-          {
-            type: "mcq",
-            question: "Which of the following best describes the core practical application of " + skill_name + "?",
-            options: ["A) Standard baseline workflows and automation", "B) Complete replacement of manual oversight", "C) Temporary storage optimizations", "D) None of the above"],
-            correct_answer: "A",
-            explanation: "Standard workflows represent the core implementation of " + skill_name + ".",
-            topic: "Core Application",
-            difficulty: "intermediate"
-          }
-        ]
-      };
+      return res.status(502).json({ 
+        success: false, 
+        message: "AI service failed to generate questions directly. Please try again." 
+      });
     }
+    
     res.json({ success: true, quiz: quizData });
   } catch (error) {
-    res.status(500).json({ message: "Failed to generate dynamic quiz", error: error.message });
+    console.error("Quiz Direct Generation Error:", error);
+    res.status(500).json({ message: "Failed to generate dynamic quiz via AI", error: error.message });
   }
 });
 
-// ============ QUIZ EVALUATION (حفظ ومزامنة المستوى الفعلي بالـ DB) ============
+// ============ QUIZ EVALUATION ============
 app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authenticateToken, async (req, res) => {
   try {
     const { skill_name, answers, frontend_score, frontend_level, correct_count } = req.body;
@@ -347,7 +340,6 @@ app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authent
     if (percentage >= 40 && percentage < 75) level = "intermediate";
     if (percentage >= 75) level = "advanced";
 
-    // البحث عن الـ Skill_ID لتحديث الجداول الحقيقية
     const [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
     if (skillRows.length > 0) {
       const skillId = skillRows[0].Skill_ID;
@@ -481,7 +473,7 @@ app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
   }
 });
 
-// تشغيل الخادم والإنصات للمنفذ
+// تشغيل الخادم
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => console.log(`🚀 SkillsBridge Production Backend is fully running on port ${PORT}`));
 
