@@ -1,4 +1,4 @@
-﻿import express from "express";
+import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import mysql from "mysql2/promise";
@@ -82,7 +82,7 @@ const extractJSON = (text) => {
 };
 
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge API!", version: "15.0.0" });
+  res.json({ message: "Welcome to SkillsBridge Master API Server!", version: "20.0.0" });
 });
 
 // ============ AUTHENTICATIONS ============
@@ -137,7 +137,7 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-// ============ USER SKILLS (مع حماية خيارات الـ Enum المسببة للمشكلة) ============
+// ============ USER SKILLS (مع حماية الـ Enum) ============
 app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
@@ -195,7 +195,7 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ GENERATION (100% MCQ) ============
+// ============ QUIZ GENERATION (MCQ) ============
 app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
@@ -222,7 +222,7 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ EVALUATION (MCQ + Enum Safe) ============
+// ============ QUIZ EVALUATION (MCQ) ============
 app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
     const { skill_name, frontend_score, correct_count, total_questions } = req.body;
@@ -275,7 +275,7 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
   }
 });
 
-// ============ MATCHING (كامل وسليم لخدمة الـ Dashboard) ============
+// ============ MATCHING (لخدمة الـ Dashboard) ============
 app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [myHasSkills] = await db.query("SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND (us.Type = 'HAS' OR us.Type = 'has')", [req.userId]);
@@ -317,7 +317,7 @@ app.get("/api/match", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ CHAT (كامل وسليم لخدمة الـ Dashboard) ============
+// ============ CHAT (لخدمة الـ Dashboard) ============
 app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query(
@@ -362,7 +362,43 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
+// ============ ANALYTICS TRACKING ============
+app.post("/api/analytics/track", async (req, res) => {
+  try {
+    const { event_type, page_url, referrer, session_id, metadata } = req.body;
+    const user_agent = req.headers["user-agent"] || null;
+    const ip_address = req.headers["x-forwarded-for"] || req.ip || null;
+    let user_id = null;
+    const authHeader = req.headers["authorization"];
+    if (authHeader) {
+      try { user_id = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET).id; } catch (e) {}
+    }
+    const final_user_id = req.body.user_id || user_id;
+    await db.query(
+      "INSERT INTO analytics_events (user_id, event_type, page_url, referrer, user_agent, ip_address, session_id, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [final_user_id, event_type || "page_view", page_url || "/", referrer || null, user_agent, ip_address, session_id || null, JSON.stringify(metadata || {})]
+    );
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ message: "Tracking failed", error: error.message });
+  }
+});
+
+// ============ ANALYTICS EXPORT (المسار اللي البايثون محتاجه ورجعناه مكانه) ============
+app.get("/api/analytics/export", async (req, res) => {
+  try {
+    const apiKey = req.headers["x-api-key"];
+    if (apiKey !== "skillsbridge_datateam") {
+      return res.status(403).json({ success: false, message: "Unauthorized API Key" });
+    }
+    const [rows] = await db.query("SELECT * FROM analytics_events ORDER BY created_at DESC LIMIT 500");
+    res.json({ success: true, total_records: rows.length, data: rows });
+  } catch (error) {
+    res.status(500).json({ success: false, message: "Internal Server Error", error: error.message });
+  }
+});
+
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 Production Server Fully Running on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Production Master Server fully deployed on port ${PORT}`));
 
 export default app;
