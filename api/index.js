@@ -25,7 +25,8 @@ const db = mysql.createPool({
   database: process.env.DB_NAME || "skillsbridge",
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0
+  queueLimit: 0,
+  connectTimeout: 10000 // لمنع تعليق الاتصال بالكامل
 });
 
 // وسيط التحقق من الهوية (Authentication Middleware)
@@ -240,9 +241,8 @@ app.post("/api/auth/login", async (req, res) => {
   }
 });
 
-// 3. تسجيل الدخول عبر جوجل (Google Login) - حل ذكي ومرن لاستخراج التوكن
+// 3. تسجيل الدخول عبر جوجل (Google Login) - سريع جداً ومحمي من الـ Timeout
 app.post("/api/auth/google", async (req, res) => {
-  // فحص كافة الاحتمالات التي قد يرسل بها الفرونت إند رمز التحقق لحل مشكلة الـ 400
   const credential = req.body.credential || 
                      req.body.Credential || 
                      (req.body.credentialResponse && req.body.credentialResponse.credential) ||
@@ -258,7 +258,8 @@ app.post("/api/auth/google", async (req, res) => {
 
     const { name, email } = payload;
 
-    let [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
+    // استعلام سريع مباشر مع فلترة مسبقة للبريد الإلكتروني
+    const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = ? LIMIT 1", [email.trim().toLowerCase()]);
     let user;
 
     if (users.length === 0) {
@@ -271,6 +272,7 @@ app.post("/api/auth/google", async (req, res) => {
         );
         user = { User_ID: result.insertId, Name: name, Email: email };
       } catch (err) {
+        // حماية احتياطية في حالة تواجد هيكل الأعمدة القديم
         const [result] = await db.query(
           "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
           [name, email, "google_auth_bypass_pass"]
@@ -282,30 +284,37 @@ app.post("/api/auth/google", async (req, res) => {
     }
 
     const userId = user.User_ID || user.id || user.ID;
-    const token = jwt.sign({ id: userId, email: user.Email || user.email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
-    res.json({ success: true, token, user: { id: userId, name: user.Name || user.name, email: user.Email || user.email } });
+    const userEmail = user.Email || user.email;
+    const userName = user.Name || user.name;
+
+    const token = jwt.sign({ id: userId, email: userEmail }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    
+    return res.json({ 
+      success: true, 
+      token, 
+      user: { id: userId, name: userName, email: userEmail } 
+    });
   } catch (error) {
     console.error("Google Login Error:", error);
-    res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول بجوجل" });
+    return res.status(500).json({ error: "حدث خطأ غير متوقع أثناء معالجة حساب جوجل" });
   }
 });
 
-// ==================== مسارات الـ Analytics (حل مشكلة الـ 404 لـ track) ====================
+// ==================== مسارات الـ Analytics (منع الـ Timeout والتعليق نهائياً) ====================
 
-app.post("/api/analytics/track", async (req, res) => {
+app.post("/api/analytics/track", (req, res) => {
   const { event, properties, session_id, user_id } = req.body;
   
-  try {
-    // إدخال الحدث في جدول الأحداث لحفظ تحليلات الفرونت إند ومنع أخطاء الـ 404
-    await db.query(
-      "INSERT INTO analytics_events (event_name, session_id, user_id, properties) VALUES (?, ?, ?, ?)",
-      [event, session_id, user_id || null, JSON.stringify(properties || {})]
-    );
-    res.json({ success: true });
-  } catch (error) {
-    // صامت لحماية تجربة المستخدم في حال عدم اكتمال جدول قواعد بيانات التحليلات
-    res.json({ success: false, note: "Event received but db skip" });
-  }
+  // الاستجابة فوراً للمتصفح لمنع تعليق الطلبات وظهور خطأ 504
+  res.status(200).json({ success: true, status: "queued" });
+
+  // تنفيذ عملية الإدخال في الخلفية بشكل منفصل (Fire and forget) لكي لا تؤثر على السيرفر
+  db.query(
+    "INSERT INTO analytics_events (event_name, session_id, user_id, properties) VALUES (?, ?, ?, ?)",
+    [event, session_id, user_id || null, JSON.stringify(properties || {})]
+  ).catch(err => {
+    // تجاهل صامت للأخطاء في حال عدم وجود الجدول لمنع انهيار الـ Event Loop
+  });
 });
 
 app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
@@ -343,7 +352,7 @@ app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
   }
 });
 
-// ==================== مسارات إدارة المهارات والاختبارات المحدثة ====================
+// ==================== مسارات إدارة المهارات والاختبارات ====================
 
 app.post("/api/skills/add", authenticateToken, async (req, res) => {
   const { skillName, type } = req.body;
