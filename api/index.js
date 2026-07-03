@@ -10,18 +10,15 @@ dotenv.config();
 
 const app = express();
 
-// إعداد مكتبة Groq باستخدام موديل لاما 3.1 الجديد والسريع جداً
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const AI_MODEL = "llama-3.1-8b-instant"; 
 
-// إعدادات الـ CORS المتوافقة مع الفرونت إند
 app.use(cors({
   origin: process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : ["http://localhost:5173"],
   credentials: true
 }));
 app.use(express.json());
 
-// الاتصال بقاعدة البيانات (MySQL Pool)
 const db = mysql.createPool({
   host: process.env.DB_HOST,
   port: parseInt(process.env.DB_PORT || "3306", 10),
@@ -35,7 +32,6 @@ const db = mysql.createPool({
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
 });
 
-// دالتين لتشفير والتحقق من كلمة المرور
 const hashPassword = async (password) => {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
@@ -50,7 +46,6 @@ const verifyPassword = async (password, stored) => {
   return hash === newHash;
 };
 
-// وسيط التحقق من الـ Token
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers["authorization"];
   const token = authHeader ? authHeader.split(" ")[1] : null;
@@ -88,7 +83,6 @@ const extractJSON = (text) => {
   }
 };
 
-// ============ VALIDATE SKILL WITH GROQ (فحص المهارات ومنع العبث) ============
 async function validateSkillWithAI(skillName) {
   try {
     const chatCompletion = await groq.chat.completions.create({
@@ -121,9 +115,8 @@ async function validateSkillWithAI(skillName) {
   }
 }
 
-// ============ HEALTH & HOME ROUTES ============
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "9.0.0" });
+  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "10.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -140,17 +133,14 @@ const googleLoginHandler = async (req, res) => {
   try {
     const { token, email, name, picture } = req.body;
     if (!email || !name) return res.status(400).json({ message: "Email and name required" });
-    
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email.trim()]);
     let userId;
-    
     if (users.length === 0) {
       const [result] = await db.query("INSERT INTO users (Email, Name, Password_Hash) VALUES (?, ?, NULL)", [email.trim(), name]);
       userId = result.insertId;
     } else {
       userId = users[0].User_ID;
     }
-    
     const jwtToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({ success: true, token: jwtToken, user: { id: userId, email, name, picture } });
   } catch (error) {
@@ -160,13 +150,12 @@ const googleLoginHandler = async (req, res) => {
 app.post("/api/auth/google", googleLoginHandler);
 app.post("/auth/google", googleLoginHandler);
 
-const registerHandler = async (req, res) => {
+app.post("/api/auth/register", async (req, res) => {
   try {
     const { email, password, name } = req.body;
     if (!email || !password || !name) return res.status(400).json({ message: "All fields are required" });
     const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
-    
     const hashedPassword = await hashPassword(password);
     const [result] = await db.query("INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)", [email, hashedPassword, name]);
     const token = jwt.sign({ id: result.insertId }, process.env.JWT_SECRET, { expiresIn: "7d" });
@@ -174,32 +163,26 @@ const registerHandler = async (req, res) => {
   } catch (error) {
     res.status(500).json({ message: "Registration failed", error: error.message });
   }
-};
-app.post("/api/auth/register", registerHandler);
-app.post("/auth/register", registerHandler);
+});
 
-const loginHandler = async (req, res) => {
+app.post("/api/auth/login", async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ message: "Email and password required" });
     const [users] = await db.query("SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = ?", [email]);
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
-    
     const user = users[0];
     const isValid = await verifyPassword(password, user.Password_Hash);
     if (!isValid) return res.status(401).json({ message: "Invalid credentials" });
-    
     const token = jwt.sign({ id: user.User_ID }, process.env.JWT_SECRET, { expiresIn: "7d" });
     res.json({ success: true, token, user: { id: user.User_ID, email: user.Email, name: user.Name } });
   } catch (error) {
     res.status(500).json({ message: "Login failed", error: error.message });
   }
-};
-app.post("/api/auth/login", loginHandler);
-app.post("/auth/login", loginHandler);
+});
 
 // ============ USER SKILLS ============
-app.get(["/api/user-skills", "/user-skills"], authenticateToken, async (req, res) => {
+app.get("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query("SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?", [req.userId]);
     res.json({ success: true, skills });
@@ -208,22 +191,15 @@ app.get(["/api/user-skills", "/user-skills"], authenticateToken, async (req, res
   }
 });
 
-app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, res) => {
+app.post("/api/user-skills", authenticateToken, async (req, res) => {
   try {
     const { skill_name, type, skill_level } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
-    
     const aiValidated = await validateSkillWithAI(skill_name);
-    
     if (!aiValidated || aiValidated.is_valid === false) {
-      return res.status(400).json({ 
-        success: false, 
-        message: `"${skill_name}" is not recognized as a valid professional or testable skill. Please enter a real skill.` 
-      });
+      return res.status(400).json({ success: false, message: `"${skill_name}" is not recognized as a valid professional skill.` });
     }
-
     const finalSkillName = aiValidated.normalized_name || skill_name.trim();
-
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [finalSkillName]);
     let skillId;
     if (skill.length === 0) {
@@ -239,7 +215,7 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
   }
 });
 
-app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, async (req, res) => {
+app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   try {
     await db.query("DELETE FROM user_skills WHERE ID = ? AND User_ID = ?", [req.params.id, req.userId]);
     res.json({ success: true, message: "Skill deleted" });
@@ -249,12 +225,11 @@ app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, asyn
 });
 
 // ============ QUIZ GENERATION WITH GROQ (3 MCQ + 1 Coding/Essay) ============
-app.post(["/api/assessment/questions", "/assessment/questions"], authenticateToken, async (req, res) => {
+app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
 
-    // 1. الفحص الصارم أولاً قبل أي شيء لمنع توليد أسئلة للمهارات العبثية
     const aiValidated = await validateSkillWithAI(skill_name);
     if (!aiValidated || aiValidated.is_valid === false) {
       return res.status(400).json({ 
@@ -266,7 +241,6 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
     const finalSkillName = aiValidated.normalized_name || skill_name.trim();
     console.log(`Generating mixed quiz using ${AI_MODEL} for skill: ${finalSkillName}`);
 
-    // 2. توليد الأسئلة للمهارة المقبولة فقط
     const chatCompletion = await groq.chat.completions.create({
       messages: [
         { 
@@ -313,7 +287,7 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
     const quizData = extractJSON(resText);
 
     if (!quizData || !quizData.questions || quizData.questions.length === 0) {
-      return res.status(502).json({ success: false, message: "Groq AI could not compile questions directly." });
+      return res.status(502).json({ success: false, message: "Groq AI could not compile questions." });
     }
 
     res.json({ success: true, quiz: quizData, validated_name: finalSkillName });
@@ -323,24 +297,74 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
   }
 });
 
-// ============ QUIZ EVALUATION ============
-app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authenticateToken, async (req, res) => {
+// ============ QUIZ EVALUATION (محدث: الـ AI يقيم المقالي/الكود الآن) ============
+app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, answers, frontend_score, frontend_level, correct_count } = req.body;
-    if (!skill_name || !answers) return res.status(400).json({ message: "Required fields missing" });
-    
-    const totalQuestions = answers.length || 4;
-    let correctCount = correct_count || 0;
-    
-    if (correct_count === undefined && frontend_score !== undefined) {
-      correctCount = Math.round((frontend_score / 100) * totalQuestions);
+    const { skill_name, quiz_questions, user_answers, frontend_score, correct_count } = req.body;
+    if (!skill_name || !user_answers || !quiz_questions) {
+      return res.status(400).json({ message: "Required fields missing" });
     }
-    const percentage = frontend_score !== undefined ? frontend_score : Math.round((correctCount / totalQuestions) * 100);
+    
+    // البحث عن السؤال المقالي (عادة بيكون رقم 4، إندكس 3)
+    const essayQuestionIndex = quiz_questions.findIndex(q => q.type === "essay");
+    let essayScorePercent = 50; // افتراضي في حال فشل الـ AI
+    let aiFeedback = "Answer recorded.";
+
+    if (essayQuestionIndex !== -1) {
+      const questionText = quiz_questions[essayQuestionIndex].question;
+      const idealAnswer = quiz_questions[essayQuestionIndex].correct_answer;
+      const studentAnswer = user_answers[essayQuestionIndex] || "";
+
+      if (studentAnswer.trim().length > 0) {
+        try {
+          // استدعاء Groq لتقييم الكود أو المقال المكتوب من الطالب بمقارنته بالإجابة النموذجية
+          const aiEvalResponse = await groq.chat.completions.create({
+            messages: [
+              {
+                role: "system",
+                content: "You are an expert examiner grading an open-ended practical/coding answer. Compare the student's answer with the ideal answer. Rate the answer from 0 to 100 and write a short helpful feedback sentence in Arabic."
+              },
+              {
+                role: "user",
+                content: `Question: "${questionText}"
+                Ideal Reference Answer: "${idealAnswer}"
+                Student's Answer: "${studentAnswer}"
+
+                Return ONLY this JSON structure:
+                {
+                  "score": 85,
+                  "feedback": "تعليقك القصير باللغة العربية هنا"
+                }`
+              }
+            ],
+            model: AI_MODEL,
+            temperature: 0.1,
+            response_format: { type: "json_object" }
+          });
+
+          const aiEvalData = extractJSON(aiEvalResponse.choices[0].message.content.trim());
+          if (aiEvalData && aiEvalData.score !== undefined) {
+            essayScorePercent = parseInt(aiEvalData.score, 10);
+            aiFeedback = aiEvalData.feedback || "تم التقييم بنجاح.";
+          }
+        } catch (e) {
+          console.error("Failed to grade essay question with AI:", e);
+        }
+      } else {
+        essayScorePercent = 0;
+        aiFeedback = "لم يتم تقديم إجابة على السؤال المقالي.";
+      }
+    }
+
+    // حساب النتيجة النهائية الإجمالية (70% للـ MCQ و 30% للسؤال المقالي/الكود)
+    const mcqScore = frontend_score !== undefined ? frontend_score : 100;
+    const finalPercentage = Math.round((mcqScore * 0.7) + (essayScorePercent * 0.3));
     
     let level = "beginner";
-    if (percentage >= 40 && percentage < 75) level = "intermediate";
-    if (percentage >= 75) level = "advanced";
+    if (finalPercentage >= 40 && finalPercentage < 75) level = "intermediate";
+    if (finalPercentage >= 75) level = "advanced";
 
+    // تحديث مستوى المهارة في قاعدة البيانات للمستخدم
     const [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
     if (skillRows.length > 0) {
       const skillId = skillRows[0].Skill_ID;
@@ -349,7 +373,13 @@ app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authent
     
     res.json({
       success: true,
-      evaluation: { level, score: percentage, total_points: `${correctCount}/${totalQuestions}`, feedback: `Saved successfully as ${level}.` },
+      evaluation: { 
+        level, 
+        score: finalPercentage, 
+        mcq_points: `${correct_count}/3`,
+        essay_score: `${essayScorePercent}%`,
+        feedback: aiFeedback 
+      },
       skill: skill_name
     });
   } catch (error) {
@@ -358,7 +388,7 @@ app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authent
 });
 
 // ============ MATCHING ============
-app.get(["/api/match", "/match"], authenticateToken, async (req, res) => {
+app.get("/api/match", authenticateToken, async (req, res) => {
   try {
     const [myHasSkills] = await db.query("SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'HAS' AND us.level IS NOT NULL", [req.userId]);
     const [myWantsSkills] = await db.query("SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ? AND us.Type = 'WANTS'", [req.userId]);
@@ -399,7 +429,7 @@ app.get(["/api/match", "/match"], authenticateToken, async (req, res) => {
 });
 
 // ============ CHAT ============
-app.get(["/api/chat/conversations", "/chat/conversations"], authenticateToken, async (req, res) => {
+app.get("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const [conversations] = await db.query("SELECT c.Conversation_ID as id, CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END as other_user_id, u.Name as name FROM conversations c JOIN users u ON u.User_ID = CASE WHEN c.User1_ID = ? THEN c.User2_ID ELSE c.User1_ID END WHERE c.User1_ID = ? OR c.User2_ID = ?", [req.userId, req.userId, req.userId, req.userId]);
     res.json({ success: true, conversations });
@@ -408,7 +438,7 @@ app.get(["/api/chat/conversations", "/chat/conversations"], authenticateToken, a
   }
 });
 
-app.get(["/api/chat/messages/:conversationId", "/chat/messages/:conversationId"], authenticateToken, async (req, res) => {
+app.get("/api/chat/messages/:conversationId", authenticateToken, async (req, res) => {
   try {
     const [messages] = await db.query("SELECT * FROM messages WHERE Conversation_ID = ? ORDER BY Created_At ASC", [req.params.conversationId]);
     res.json({ success: true, messages });
@@ -417,7 +447,7 @@ app.get(["/api/chat/messages/:conversationId", "/chat/messages/:conversationId"]
   }
 });
 
-app.post(["/api/chat/conversations", "/chat/conversations"], authenticateToken, async (req, res) => {
+app.post("/api/chat/conversations", authenticateToken, async (req, res) => {
   try {
     const { userId2 } = req.body;
     const [existing] = await db.query("SELECT Conversation_ID FROM conversations WHERE (User1_ID = ? AND User2_ID = ?) OR (User1_ID = ? AND User2_ID = ?)", [req.userId, userId2, userId2, req.userId]);
@@ -429,7 +459,7 @@ app.post(["/api/chat/conversations", "/chat/conversations"], authenticateToken, 
   }
 });
 
-app.post(["/api/chat/messages", "/chat/messages"], authenticateToken, async (req, res) => {
+app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   try {
     const { conversationId, message } = req.body;
     if (!conversationId || !message) return res.status(400).json({ message: "Fields required" });
@@ -441,19 +471,17 @@ app.post(["/api/chat/messages", "/chat/messages"], authenticateToken, async (req
 });
 
 // ============ ANALYTICS TRACKING ============
-app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
+app.post("/api/analytics/track", async (req, res) => {
   try {
     const { event_type, page_url, referrer, session_id, metadata } = req.body;
     const user_agent = req.headers["user-agent"] || null;
     const ip_address = req.headers["x-forwarded-for"] || req.ip || null;
-    
     let user_id = null;
     const authHeader = req.headers["authorization"];
     if (authHeader) {
       try { user_id = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET).id; } catch (e) {}
     }
     const final_user_id = req.body.user_id || user_id;
-    
     await db.query(
       "INSERT INTO analytics_events (user_id, event_type, page_url, referrer, user_agent, ip_address, session_id, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       [final_user_id, event_type || "page_view", page_url || "/", referrer || null, user_agent, ip_address, session_id || null, JSON.stringify(metadata || {})]
@@ -464,8 +492,7 @@ app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
   }
 });
 
-// تشغيل السيرفر
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 Server fully running with Groq Model: ${AI_MODEL} on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Server fully running with Groq AI Evaluation on port ${PORT}`));
 
 export default app;

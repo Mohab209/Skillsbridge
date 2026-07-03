@@ -40,12 +40,10 @@ const Assessment = () => {
     setErrorMessage("");
     setEvaluationResult(null);
     try {
-      // استدعاء مسار جلب الأسئلة مباشرة
       const response = await api.post("/assessment/questions", { skill_name: skillName });
       
       if (response.data.success && response.data.quiz?.questions) {
         setQuizQuestions(response.data.quiz.questions);
-        // تحديث اسم المهارة بالاسم المعياري المنظف من الـ AI
         if (response.data.validated_name) {
           setSkillName(response.data.validated_name);
         }
@@ -56,7 +54,6 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Quiz generation failed:", error);
-      // ظهور الخطأ فوراً لو دخل Eating أو مهارة مرفوضة (تم إرجاع 400 من السيرفر)
       if (error.response && error.response.data?.message) {
         setErrorMessage(error.response.data.message);
       } else {
@@ -101,10 +98,11 @@ const Assessment = () => {
 
       const scorePercentage = mcqCount > 0 ? Math.round((correctCount / mcqCount) * 100) : 100;
 
-      // إرسال التقييم النهائي لحفظ المهارة في الداتابيز بعد اجتياز الامتحان بنجاح
+      // إرسال كامل الامتحان والأسئلة للـ Backend لتصحيح المقالي بالـ AI
       const response = await api.post("/assessment/evaluate-quiz", {
         skill_name: skillName,
-        answers: userAnswers,
+        quiz_questions: quizQuestions,
+        user_answers: userAnswers,
         frontend_score: scorePercentage,
         correct_count: correctCount
       });
@@ -115,7 +113,7 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Evaluation failed:", error);
-      setErrorMessage("Failed to submit and save your quiz result.");
+      setErrorMessage("Failed to submit and evaluate your quiz via AI.");
     } finally {
       setLoading(false);
     }
@@ -164,7 +162,6 @@ const Assessment = () => {
                 Q{index + 1}: {q.question}
               </h3>
 
-              {/* إذا كان السؤال خيارات متعددة MCQ */}
               {q.type === "mcq" && q.options && q.options.length > 0 ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
                   {q.options.map((option, optIdx) => {
@@ -191,12 +188,11 @@ const Assessment = () => {
                   })}
                 </div>
               ) : (
-                /* لضمان ظهور التكست بوكس دائماً لأي سؤال مقالي أو برمجي كود */
                 <div style={{ marginTop: "0.5rem" }}>
                   <textarea
                     className="input"
                     rows={6}
-                    placeholder="Type your answer or paste your code snippet here..."
+                    placeholder="Type your description or paste your code here..."
                     value={userAnswers[index] || ""}
                     onChange={(e) => handleEssayChange(index, e.target.value)}
                     style={{ fontFamily: "monospace", fontSize: "0.95rem", width: "100%", padding: "0.7rem", borderRadius: "0.375rem", border: "1px solid #ccc" }}
@@ -213,14 +209,14 @@ const Assessment = () => {
             onClick={handleSubmitQuiz}
             disabled={loading}
           >
-            {loading ? "Submitting Assessment..." : "Submit Quiz"}
+            {loading ? "AI is Evaluation Your Code/Answers..." : "Submit Quiz"}
           </button>
         </div>
       )}
 
       {evaluationResult && (
         <div className="card" style={{ maxWidth: "600px", margin: "0 auto", textAlign: "center", padding: "3rem 2rem" }}>
-          <h2 style={{ fontSize: "2rem", color: "green", marginBottom: "1rem" }}>Quiz Saved!</h2>
+          <h2 style={{ fontSize: "2rem", color: "green", marginBottom: "1rem" }}>Quiz Evaluated by AI!</h2>
           <p style={{ fontSize: "1.2rem", marginBottom: "1.5rem" }}>
             Your calculated level for <strong>{skillName}</strong> is:
           </p>
@@ -237,15 +233,18 @@ const Assessment = () => {
           }}>
             {evaluationResult.level}
           </div>
-          <p style={{ color: "var(--text-secondary)" }}>
-            Objective Score: {evaluationResult.score}% ({evaluationResult.total_points})
-          </p>
-          <p style={{ marginTop: "1rem", fontStyle: "italic", color: "var(--text-secondary)", fontSize: "0.85rem" }}>
-            *Your practical answer has been recorded successfully in your profile.
-          </p>
+
+          <div style={{ margin: "1.5rem 0", padding: "1rem", backgroundColor: "#f9f9f9", borderRadius: "0.5rem", borderLeft: "4px solid #0070f3", textAlign: "left", direction: "rtl" }}>
+            <h4 style={{ marginBottom: "0.5rem", color: "#333" }}>📝 تفاصيل التقييم:</h4>
+            <p style={{ fontSize: "0.95rem" }}>• مجموع الدرجة الكلي (مع المقالي): <strong>{evaluationResult.score}%</strong></p>
+            <p style={{ fontSize: "0.95rem" }}>• إجابات الاختياري (MCQ): <strong>{evaluationResult.mcq_points} صحيح</strong></p>
+            <p style={{ fontSize: "0.95rem" }}>• تقييم الـ AI للمقال/الكود: <strong>{evaluationResult.essay_score}</strong></p>
+            <p style={{ fontSize: "0.95rem", marginTop: "0.5rem", color: "#555", fontStyle: "italic" }}>• تقييم الـ AI الفوري: "{evaluationResult.feedback}"</p>
+          </div>
+
           <button 
             className="btn btn-secondary" 
-            style={{ marginTop: "2rem" }} 
+            style={{ marginTop: "1rem" }} 
             onClick={() => { setEvaluationResult(null); setSkillName(""); }}
           >
             Test Another Skill
