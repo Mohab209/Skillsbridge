@@ -669,27 +669,68 @@ app.post("/api/analytics/track", async (req, res) => {
     
     // Update or insert page view summary
     if (event_type === "page_view" && page_url) {
-      await db.query(
-        `INSERT INTO page_views_summary (page_url, view_count, unique_visitors) 
-         VALUES (?, 1, 1) 
-         ON DUPLICATE KEY UPDATE 
-           view_count = view_count + 1,
-           unique_visitors = unique_visitors + 1,
-           last_viewed = CURRENT_TIMESTAMP`,
+      // Check if this session already viewed this page
+      const [existing] = await db.query(
+        "SELECT id FROM page_views_summary WHERE page_url = ? AND last_viewed >= DATE_SUB(NOW(), INTERVAL 1 HOUR)",
         [page_url]
       );
+      
+      if (existing.length > 0) {
+        // Page was viewed recently, just increment view_count
+        await db.query(
+          `UPDATE page_views_summary 
+           SET view_count = view_count + 1, last_viewed = CURRENT_TIMESTAMP 
+           WHERE page_url = ?`,
+          [page_url]
+        );
+      } else {
+        // New unique visitor
+        await db.query(
+          `INSERT INTO page_views_summary (page_url, view_count, unique_visitors) 
+           VALUES (?, 1, 1) 
+           ON DUPLICATE KEY UPDATE 
+             view_count = view_count + 1,
+             unique_visitors = unique_visitors + 1,
+             last_viewed = CURRENT_TIMESTAMP`,
+          [page_url]
+        );
+      }
     }
     
     // Update or create session
     if (session_id) {
-      await db.query(
-        `INSERT INTO analytics_sessions (session_id, user_id, page_views) 
-         VALUES (?, ?, 1) 
-         ON DUPLICATE KEY UPDATE 
-           page_views = page_views + 1,
-           user_id = COALESCE(VALUES(user_id), user_id)`,
-        [session_id, user_id]
-      );
+      // Extract device info from metadata
+      const device_type = metadata?.device_type || null;
+      const browser = metadata?.browser || null;
+      const os = metadata?.os || null;
+      
+      if (event_type === "session_end") {
+        // Update session with end time and duration
+        const duration = metadata?.duration ? Math.floor(metadata.duration / 1000) : null;
+        await db.query(
+          `UPDATE analytics_sessions 
+           SET ended_at = NOW(), 
+               duration_seconds = ?,
+               device_type = COALESCE(?, device_type),
+               browser = COALESCE(?, browser),
+               os = COALESCE(?, os)
+           WHERE session_id = ?`,
+          [duration, device_type, browser, os, session_id]
+        );
+      } else {
+        // Insert or update session
+        await db.query(
+          `INSERT INTO analytics_sessions (session_id, user_id, page_views, device_type, browser, os) 
+           VALUES (?, ?, 1, ?, ?, ?) 
+           ON DUPLICATE KEY UPDATE 
+             page_views = page_views + 1,
+             user_id = COALESCE(VALUES(user_id), user_id),
+             device_type = COALESCE(VALUES(device_type), device_type),
+             browser = COALESCE(VALUES(browser), browser),
+             os = COALESCE(VALUES(os), os)`,
+          [session_id, user_id, device_type, browser, os]
+        );
+      }
     }
     
     res.json({ success: true });
