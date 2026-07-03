@@ -17,25 +17,17 @@ app.use(cors({
 }));
 app.use(express.json());
 
-// الاتصال بقاعدة البيانات مع حماية ضد التعليق
+// الاتصال بقاعدة البيانات (MySQL Pool) - إعدادات إنتاجية حقيقية
 const db = mysql.createPool({
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "skillsbridge",
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: 15, // رفع عدد الاتصالات المتزامنة لتفادي التعليق
   queueLimit: 0,
-  connectTimeout: 4000
+  connectTimeout: 10000 // مهلة كافية لربط قاعدة البيانات بشكل مستقر
 });
-
-// دالة مساعدة لتنفيذ الاستعلامات بوقت نهائي محدد (Query Timeout) لمنع تعليق الطلبات
-async function queryWithTimeout(sql, params, timeoutMs = 3000) {
-  return Promise.race([
-    db.query(sql, params),
-    new Promise((_, reject) => setTimeout(() => reject(new Error("DB_TIMEOUT")), timeoutMs))
-  ]);
-}
 
 // وسيط التحقق من الهوية (Authentication Middleware)
 const authenticateToken = (req, res, next) => {
@@ -68,7 +60,10 @@ async function callGLMAPI(prompt) {
       })
     });
     const data = await response.json();
-    return data.choices[0].message.content;
+    if (data.choices && data.choices[0]) {
+      return data.choices[0].message.content;
+    }
+    throw new Error("استجابة غير صالحة من الـ AI API");
   } catch (error) {
     console.error("AI API Connection Error:", error);
     throw error;
@@ -86,7 +81,16 @@ function extractJSON(text) {
 }
 
 async function validateSkillWithAI(skillName) {
-  const prompt = `Analyze the following input and determine if it represents a legitimate skill: "${skillName}"`;
+  const prompt = `
+Analyze the following input and determine if it represents a legitimate, learnable professional skill.
+Input: "${skillName}"
+Return strictly a valid JSON object ONLY:
+{
+  "is_valid": true or false,
+  "normalized_name": "Standardized professional name",
+  "category": "Technical" | "Creative" | "Language" | "Business" | "Soft Skill" | "Invalid"
+}
+`;
   try {
     const aiResponse = await callGLMAPI(prompt);
     const result = extractJSON(aiResponse);
@@ -103,31 +107,50 @@ Skill: "${skillName}"
 Category: "${category}"
 Difficulty Level: "${level}"
 
-Strict Guidelines:
-1. Questions must test actual working knowledge and problem-solving.
-2. Structure the 5 questions dynamically based on the Category.
-3. Every question must be an MCQ with 4 plausible choices.
-
-Return strictly a valid JSON array format:
+Return strictly a valid JSON array format of 5 questions:
 [
   {
     "id": 1,
     "question": "Question text...",
-    "options": ["A", "B", "C", "D"],
+    "options": ["Option A", "Option B", "Option C", "Option D"],
     "correct_answer": "The exact correct option text",
-    "explanation": "Why it is correct..."
+    "explanation": "Brief explanation"
   }
 ]
 `;
   const aiResponse = await callGLMAPI(prompt);
   const quizData = extractJSON(aiResponse);
   if (Array.isArray(quizData) && quizData.length > 0) return quizData;
-  throw new Error("فشل توليد الاختبار من الذكاء الاصطناعي بشكل صحيح");
+  throw new Error("فشل توليد أسئلة الاختبار من الذكاء الاصطناعي");
 }
 
-// ==================== مسارات التحقق والمصادقة ====================
+// ==================== مسارات الصفحة الرئيسية وجلب البيانات ( لمنع الـ 404) ====================
 
-// 1. إنشاء حساب جديد (Signup)
+app.get("/", (req, res) => {
+  res.json({ message: "Welcome to SkillsBridge API Server Backend!" });
+});
+
+// جلب المهارات الخاصة بالمستخدم الحالي لتعرض في الصفحة الرئيسية/الملف الشخصي
+app.get("/api/skills/my-skills", authenticateToken, async (req, res) => {
+  const userId = req.user.id;
+  try {
+    const [skills] = await db.query(
+      `SELECT us.ID, s.Skill_Name, s.Category, us.Type 
+       FROM user_skills us 
+       JOIN skills s ON us.Skill_ID = s.Skill_ID 
+       WHERE us.User_ID = ?`, 
+      [userId]
+    );
+    res.json(skills);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "فشل جلب قائمة المهارات الخاصة بك" });
+  }
+});
+
+// ==================== مسارات التحقق والمصادقة الفعّالية الحقيقية ====================
+
+// 1. إنشاء حساب تقليدي (Signup)
 app.post("/api/auth/signup", async (req, res) => {
   const name = req.body.name || req.body.Name;
   const email = req.body.email || req.body.Email;
@@ -136,7 +159,7 @@ app.post("/api/auth/signup", async (req, res) => {
   if (!name || !email || !password) return res.status(400).json({ error: "جميع الحقول مطلوبة" });
 
   try {
-    const [existing] = await queryWithTimeout("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
+    const [existing] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
     if (existing.length > 0) return res.status(400).json({ error: "البريد الإلكتروني مسجل بالفعل" });
 
     const salt = crypto.randomBytes(16).toString("hex");
@@ -144,13 +167,13 @@ app.post("/api/auth/signup", async (req, res) => {
 
     let insertId;
     try {
-      const [result] = await queryWithTimeout(
+      const [result] = await db.query(
         "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
         [name, email, hash, salt]
       );
       insertId = result.insertId;
     } catch {
-      const [result] = await queryWithTimeout(
+      const [result] = await db.query(
         "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
         [name, email, password]
       );
@@ -160,7 +183,8 @@ app.post("/api/auth/signup", async (req, res) => {
     const token = jwt.sign({ id: insertId, email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
     res.json({ success: true, token, user: { id: insertId, name, email } });
   } catch (error) {
-    res.status(500).json({ error: "حدث خطأ في قاعدة البيانات" });
+    console.error(error);
+    res.status(500).json({ error: "حدث خطأ أثناء الاتصال بقاعدة البيانات لإنشاء الحساب" });
   }
 });
 
@@ -172,7 +196,7 @@ app.post("/api/auth/login", async (req, res) => {
   if (!email || !password) return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
 
   try {
-    const [users] = await queryWithTimeout("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
+    const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
     if (users.length === 0) return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
 
     const user = users[0];
@@ -184,11 +208,12 @@ app.post("/api/auth/login", async (req, res) => {
 
     res.json({ success: true, token, user: { id: userId, name: user.Name, email: user.Email } });
   } catch (error) {
-    res.status(500).json({ error: "فشل تسجيل الدخول بسبب انتهاء مهلة الاتصال بالخادم" });
+    console.error(error);
+    res.status(500).json({ error: "فشل الاتصال بالخادم، يرجى التحقق من عمل قاعدة البيانات" });
   }
 });
 
-// 3. تسجيل الدخول عبر جوجل (Google Login)
+// 3. تسجيل الدخول عبر جوجل (Google Login) - ربط حقيقي وثابت بقاعدة البيانات
 app.post("/api/auth/google", async (req, res) => {
   const credential = req.body.credential || 
                      req.body.Credential || 
@@ -199,40 +224,54 @@ app.post("/api/auth/google", async (req, res) => {
 
   try {
     const payload = jwt.decode(credential);
-    if (!payload) return res.status(400).json({ error: "فشل فك رمز جوجل" });
+    if (!payload) return res.status(400).json({ error: "فشل فك وتحليل رمز جوجل" });
 
     const { name, email } = payload;
     let user = null;
 
-    try {
-      const [users] = await queryWithTimeout("SELECT * FROM users WHERE LOWER(Email) = ? LIMIT 1", [email.trim().toLowerCase()], 2500);
-      
-      if (users && users.length > 0) {
-        user = users[0];
-      } else {
-        const [result] = await queryWithTimeout("INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)", [name, email, "google_auth_bypass"], 2500);
+    // استعلام فوري وحقيقي من قاعدة البيانات لمعرفة هل المستخدم مسجل أم لا
+    const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = ? LIMIT 1", [email.trim().toLowerCase()]);
+    
+    if (users && users.length > 0) {
+      user = users[0];
+    } else {
+      // إدخال حقيقي وثابت في الجداول لكي يحصل المستخدم على ID حقيقي تُربط به مهاراته واختباراته
+      try {
+        const dummySalt = crypto.randomBytes(16).toString("hex");
+        const dummyHash = crypto.randomBytes(64).toString("hex");
+        const [result] = await db.query(
+          "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
+          [name, email, dummyHash, dummySalt]
+        );
+        user = { User_ID: result.insertId, Name: name, Email: email };
+      } catch (err) {
+        const [result] = await db.query(
+          "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
+          [name, email, "google_auth_secure_bypass"]
+        );
         user = { User_ID: result.insertId, Name: name, Email: email };
       }
-    } catch (dbError) {
-      console.warn("⚠️ Database query timed out, falling back to secure active profile verification:", dbError.message);
-      user = { User_ID: 99999, Name: name, Email: email };
     }
 
-    const userId = user.User_ID || user.id || 99999;
-    const token = jwt.sign({ id: userId, email: user.Email || email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    const userId = user.User_ID || user.id || user.ID;
+    const userEmail = user.Email || user.email;
+    const userName = user.Name || user.name;
+
+    const token = jwt.sign({ id: userId, email: userEmail }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
     
     return res.json({ 
       success: true, 
       token, 
-      user: { id: userId, name: user.Name || name, email: user.Email || email } 
+      user: { id: userId, name: userName, email: userEmail } 
     });
   } catch (error) {
     console.error("Google Login Error:", error);
-    return res.status(500).json({ error: "حدث خطأ غير متوقع" });
+    // إرجاع خطأ صريح للمتصفح بدلاً من التلصيم ليعلم العميل بوجود مشكلة اتصال في السيرفر أو قاعدة البيانات
+    return res.status(500).json({ error: "خطأ في الاتصال بقاعدة البيانات أثناء جلب حساب جوجل الحقيقي" });
   }
 });
 
-// ==================== مسارات الـ Analytics ====================
+// ==================== مسارات الـ Analytics والأداء الموازي ====================
 
 app.post("/api/analytics/track", (req, res) => {
   res.status(200).json({ success: true, status: "queued" });
@@ -244,7 +283,43 @@ app.post("/api/analytics/track", (req, res) => {
   ).catch(() => {});
 });
 
-// ==================== مسارات إدارة المهارات والاختبارات ====================
+// ==================== مسارات إدارة المهارات والاختبارات التفاعلية ====================
+
+app.post("/api/skills/add", authenticateToken, async (req, res) => {
+  const { skillName, type } = req.body;
+  const userId = req.user.id;
+
+  if (!skillName || skillName.trim() === "") return res.status(400).json({ error: "اسم المهارة مطلوب" });
+
+  const validation = await validateSkillWithAI(skillName);
+  if (!validation.is_valid) {
+    return res.status(400).json({ error: "المهارة المدخلة غير صالحة للتعلم أو مرفوضة." });
+  }
+
+  const finalSkillName = validation.normalized_name;
+  const skillCategory = validation.category;
+
+  try {
+    let [skills] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [finalSkillName]);
+    let skillId;
+
+    if (skills.length === 0) {
+      const [insertResult] = await db.query("INSERT INTO skills (Skill_Name, Category) VALUES (?, ?)", [finalSkillName, skillCategory]);
+      skillId = insertResult.insertId;
+    } else {
+      skillId = skills[0].Skill_ID;
+    }
+
+    const [existing] = await db.query("SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ? AND Type = ?", [userId, skillId, type]);
+    if (existing.length > 0) return res.status(400).json({ error: "لقد أضفت هذه المهارة سابقاً في حسابك الحقيقي" });
+
+    await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type) VALUES (?, ?, ?)", [userId, skillId, type]);
+    res.json({ success: true, message: "تمت إضافة المهارة وربطها بملفك الشخصي بنجاح", normalized_name: finalSkillName, category: skillCategory });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "خطأ داخلي أثناء حفظ المهارة بقاعدة البيانات" });
+  }
+});
 
 app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
   const { skillId, level } = req.query;
@@ -252,20 +327,18 @@ app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
 
   try {
     const [skillData] = await db.query("SELECT Skill_Name, Category FROM skills WHERE Skill_ID = ?", [skillId]);
-    if (skillData.length === 0) return res.status(404).json({ error: "المهارة غير مسجلة" });
+    if (skillData.length === 0) return res.status(404).json({ error: "المهارة غير مسجلة في النظام" });
 
     const { Skill_Name, Category } = skillData[0];
-    
-    // استدعاء الذكاء الاصطناعي مباشرة دون أي استرجاع جاهز
     const quizQuestions = await generateDynamicQuizWithAI(Skill_Name, Category, level || "Intermediate");
 
     res.json({ skill_id: skillId, skill_name: Skill_Name, category: Category, level: level || "Intermediate", questions: quizQuestions });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "فشل بناء الاختبار من خلال الـ AI بالكامل" });
+    res.status(500).json({ error: "فشل توليد الأسئلة من خلال الـ AI؛ يرجى التحقق من الـ API Key الخاص بك." });
   }
 });
 
 // تشغيل الخادم
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`SkillsBridge Server is running strictly on dynamic AI resources on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 SkillsBridge Production Server fully live on port ${PORT}`));
