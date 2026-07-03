@@ -85,7 +85,7 @@ const callGLMAPI = async (prompt) => {
         "Authorization": "Bearer " + process.env.GLM_API_KEY,
       },
       body: JSON.stringify({
-        model: "glm-4-air",
+        model: "glm-4.5",
         messages: [
           { role: "system", content: "You are a strict JSON generator. You must always return valid raw JSON objects without any markdown formatting, text introduction, or code blocks." },
           { role: "user", content: prompt }
