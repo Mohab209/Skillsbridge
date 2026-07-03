@@ -4,11 +4,15 @@ import dotenv from "dotenv";
 import mysql from "mysql2/promise";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
-import fetch from "node-fetch";
+import Groq from "groq-sdk";
 
 dotenv.config();
 
 const app = express();
+
+// إعداد مكتبة Groq الجديدة باستخدام الموديل المجاني الفائق السرعة Llama 3
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const AI_MODEL = "llama-3.1-8b-instant"; // موديل لاما 3 المجاني والسريع جداً والمستقر
 
 // إعدادات الـ CORS المتوافقة مع الفرونت إند
 app.use(cors({
@@ -74,41 +78,6 @@ const calculateSimilarity = (skill1, skill2) => {
   return 0;
 };
 
-// دالة الاتصال بـ GLM API محسنة وسريعة جداً بدون تعليق
-const callGLMAPI = async (prompt) => {
-  try {
-    console.log("Calling GLM API for Quiz/Validation...");
-    const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + process.env.GLM_API_KEY,
-      },
-      body: JSON.stringify({
-        model: "glm-4.5",
-        messages: [
-          { role: "system", content: "You are a strict JSON generator. You must always return valid raw JSON objects without any markdown formatting, text introduction, or code blocks." },
-          { role: "user", content: prompt }
-        ],
-        temperature: 0.3,
-      }),
-    });
-    
-    if (!response.ok) {
-      const errorText = await response.text();
-      console.error("GLM API error:", errorText);
-      return null;
-    }
-    
-    const data = await response.json();
-    if (!data.choices || !Array.isArray(data.choices) || data.choices.length === 0) return null;
-    return data.choices[0].message.content.trim();
-  } catch (error) {
-    console.error("GLM API call failed:", error.message);
-    return null;
-  }
-};
-
 const extractJSON = (text) => {
   try {
     const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -119,12 +88,21 @@ const extractJSON = (text) => {
   }
 };
 
+// ============ VALIDATE SKILL WITH GROQ ============
 async function validateSkillWithAI(skillName) {
-  const prompt = `Determine whether the following input is a real learnable skill.\nSkill:\n${skillName}\nReturn JSON only:\n{\n  "is_valid": true,\n  "normalized_name": ""\n}`;
   try {
-    const aiResponse = await callGLMAPI(prompt);
-    const result = extractJSON(aiResponse);
-    return result || { is_valid: true, normalized_name: skillName.trim() };
+    const chatCompletion = await groq.chat.completions.create({
+      messages: [
+        { role: "system", content: "You are a helpful assistant that validation skills. You must return ONLY a raw JSON object, no markdown, no code blocks." },
+        { role: "user", content: `Determine whether "${skillName}" is a real learnable skill.\nReturn JSON structure exactly:\n{\n  "is_valid": true,\n  "normalized_name": "${skillName}"\n}` }
+      ],
+      model: AI_MODEL,
+      temperature: 0.1,
+      response_format: { type: "json_object" } // تفعيل ميزة إخراج JSON الإجبارية في Groq
+    });
+    
+    const resText = chatCompletion.choices[0].message.content.trim();
+    return extractJSON(resText) || { is_valid: true, normalized_name: skillName.trim() };
   } catch {
     return { is_valid: true, normalized_name: skillName.trim() };
   }
@@ -132,7 +110,7 @@ async function validateSkillWithAI(skillName) {
 
 // ============ HEALTH & HOME ROUTES ============
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge API Server Backend!", version: "5.5.0" });
+  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "7.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -148,35 +126,24 @@ app.get(["/health", "/api/health"], async (req, res) => {
 const googleLoginHandler = async (req, res) => {
   try {
     const { token, email, name, picture } = req.body;
-    if (!email || !name) {
-      return res.status(400).json({ message: "Email and name required" });
-    }
+    if (!email || !name) return res.status(400).json({ message: "Email and name required" });
     
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email.trim()]);
     let userId;
     
     if (users.length === 0) {
-      const [result] = await db.query(
-        "INSERT INTO users (Email, Name, Password_Hash) VALUES (?, ?, NULL)",
-        [email.trim(), name]
-      );
+      const [result] = await db.query("INSERT INTO users (Email, Name, Password_Hash) VALUES (?, ?, NULL)", [email.trim(), name]);
       userId = result.insertId;
     } else {
       userId = users[0].User_ID;
     }
     
     const jwtToken = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: "7d" });
-    res.json({
-      success: true,
-      token: jwtToken,
-      user: { id: userId, email: email, name: name, picture: picture }
-    });
+    res.json({ success: true, token: jwtToken, user: { id: userId, email, name, picture } });
   } catch (error) {
-    console.error("Google login error:", error);
     res.status(500).json({ message: "Google login failed", error: error.message });
   }
 };
-
 app.post("/api/auth/google", googleLoginHandler);
 app.post("/auth/google", googleLoginHandler);
 
@@ -184,21 +151,13 @@ const registerHandler = async (req, res) => {
   try {
     const { email, password, name } = req.body;
     if (!email || !password || !name) return res.status(400).json({ message: "All fields are required" });
-    
     const [existing] = await db.query("SELECT User_ID FROM users WHERE Email = ?", [email]);
     if (existing.length > 0) return res.status(400).json({ message: "User already exists" });
     
     const hashedPassword = await hashPassword(password);
-    const [result] = await db.query(
-      "INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)",
-      [email, hashedPassword, name]
-    );
+    const [result] = await db.query("INSERT INTO users (Email, Password_Hash, Name) VALUES (?, ?, ?)", [email, hashedPassword, name]);
     const token = jwt.sign({ id: result.insertId }, process.env.JWT_SECRET, { expiresIn: "7d" });
-    res.status(201).json({
-      success: true,
-      token: token,
-      user: { id: result.insertId, email: email, name: name }
-    });
+    res.status(201).json({ success: true, token, user: { id: result.insertId, email, name } });
   } catch (error) {
     res.status(500).json({ message: "Registration failed", error: error.message });
   }
@@ -210,7 +169,6 @@ const loginHandler = async (req, res) => {
   try {
     const { email, password } = req.body;
     if (!email || !password) return res.status(400).json({ message: "Email and password required" });
-    
     const [users] = await db.query("SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = ?", [email]);
     if (users.length === 0) return res.status(401).json({ message: "Invalid credentials" });
     
@@ -230,11 +188,8 @@ app.post("/auth/login", loginHandler);
 // ============ USER SKILLS ============
 app.get(["/api/user-skills", "/user-skills"], authenticateToken, async (req, res) => {
   try {
-    const [skills] = await db.query(
-      "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?",
-      [req.userId]
-    );
-    res.json({ success: true, skills: skills });
+    const [skills] = await db.query("SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = ?", [req.userId]);
+    res.json({ success: true, skills });
   } catch (error) {
     res.status(500).json({ message: "Failed to fetch skills", error: error.message });
   }
@@ -250,22 +205,15 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
 
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [finalSkillName]);
     let skillId;
-    
     if (skill.length === 0) {
       const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [finalSkillName]);
       skillId = result.insertId;
     } else {
       skillId = skill[0].Skill_ID;
     }
-    
-    const [result] = await db.query(
-      "INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)",
-      [req.userId, skillId, type || "HAS", skill_level || null]
-    );
-    
+    const [result] = await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)", [req.userId, skillId, type || "HAS", skill_level || null]);
     res.status(201).json({ success: true, message: "Skill added", id: result.insertId });
   } catch (error) {
-    console.error("Add skill error:", error);
     res.status(500).json({ message: "Failed to add skill", error: error.message });
   }
 });
@@ -279,47 +227,56 @@ app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, asyn
   }
 });
 
-// ============ QUIZ GENERATION (امتحان دايركت 100% من الـ AI بدون fallback وبسرعة فائقة لتفادي الـ 502) ============
+// ============ QUIZ GENERATION WITH GROQ (سرعة فائقة ودايركت 100% بدون أي تعليق) ============
 app.post(["/api/assessment/questions", "/assessment/questions"], authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
-    
-    // برومبت ذكي وموجز يولد 3 أسئلة لضمان الإرسال السريع جداً دون تخطي زمن Vercel المسموح
-    const prompt = `Generate a high-quality quiz for the skill "${skill_name}" containing exactly 3 multiple-choice questions.
-Return ONLY a valid JSON object following this format:
-{
-  "questions": [
-    {
-      "type": "mcq",
-      "question": "Insert question here?",
-      "options": ["A) ...", "B) ...", "C) ...", "D) ..."],
-      "correct_answer": "A",
-      "explanation": "Why correct",
-      "topic": "Topic Name",
-      "difficulty": "intermediate"
-    }
-  ]
-}
-Requirements:
-1. Provide exactly 5 questions.
-2. The field "correct_answer" MUST be exactly one uppercase letter: "A", "B", "C", or "D".
-3. Do not include markdown wraps like \`\`\`json or any extra words outside the JSON object.`;
 
-    const aiResponse = await callGLMAPI(prompt);
-    const quizData = aiResponse ? extractJSON(aiResponse) : null;
-    
+    console.log(`Generating fast Groq quiz for skill: ${skill_name}`);
+
+    const chatCompletion = await groq.chat.completions.create({
+      messages: [
+        { 
+          role: "system", 
+          content: "You are a professional quiz generator. You must return ONLY a valid raw JSON object matching the requested schema. No markdown formatting, no text before or after the JSON." 
+        },
+        { 
+          role: "user", 
+          content: `Generate a dynamic technical multiple-choice quiz with exactly 4 questions for the skill "${skill_name}".
+          Return exact JSON structure:
+          {
+            "questions": [
+              {
+                "type": "mcq",
+                "question": "Question text here?",
+                "options": ["A) Choice 1", "B) Choice 2", "C) Choice 3", "D) Choice 4"],
+                "correct_answer": "A",
+                "explanation": "Brief explanation",
+                "topic": "Subtopic",
+                "difficulty": "intermediate"
+              }
+            ]
+          }
+          Note: "correct_answer" must be exactly "A", "B", "C", or "D".`
+        }
+      ],
+      model: AI_MODEL,
+      temperature: 0.2,
+      response_format: { type: "json_object" }
+    });
+
+    const resText = chatCompletion.choices[0].message.content.trim();
+    const quizData = extractJSON(resText);
+
     if (!quizData || !quizData.questions || quizData.questions.length === 0) {
-      return res.status(502).json({ 
-        success: false, 
-        message: "AI service failed to generate questions directly. Please try again." 
-      });
+      return res.status(502).json({ success: false, message: "Groq AI could not compile questions directly." });
     }
-    
+
     res.json({ success: true, quiz: quizData });
   } catch (error) {
-    console.error("Quiz Direct Generation Error:", error);
-    res.status(500).json({ message: "Failed to generate dynamic quiz via AI", error: error.message });
+    console.error("Groq Quiz Error:", error);
+    res.status(502).json({ success: false, message: "AI service failed or timed out. Please try again." });
   }
 });
 
@@ -329,13 +286,12 @@ app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authent
     const { skill_name, answers, frontend_score, frontend_level, correct_count } = req.body;
     if (!skill_name || !answers) return res.status(400).json({ message: "Required fields missing" });
     
-    const totalQuestions = answers.length || 3;
+    const totalQuestions = answers.length || 4;
     let correctCount = correct_count || 0;
     
     if (correct_count === undefined && frontend_score !== undefined) {
       correctCount = Math.round((frontend_score / 100) * totalQuestions);
     }
-    
     const percentage = frontend_score !== undefined ? frontend_score : Math.round((correctCount / totalQuestions) * 100);
     
     let level = "beginner";
@@ -345,24 +301,16 @@ app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authent
     const [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
     if (skillRows.length > 0) {
       const skillId = skillRows[0].Skill_ID;
-      await db.query(
-        "UPDATE user_skills SET level = ? WHERE User_ID = ? AND Skill_ID = ?",
-        [level.toUpperCase(), req.userId, skillId]
-      );
+      await db.query("UPDATE user_skills SET level = ? WHERE User_ID = ? AND Skill_ID = ?", [level.toUpperCase(), req.userId, skillId]);
     }
     
     res.json({
       success: true,
-      evaluation: {
-        level: level,
-        score: percentage,
-        total_points: `${correctCount}/${totalQuestions}`,
-        feedback: `Evaluation completed successfully. Your level is saved as ${level}.`
-      },
+      evaluation: { level, score: percentage, total_points: `${correctCount}/${totalQuestions}`, feedback: `Saved successfully as ${level}.` },
       skill: skill_name
     });
   } catch (error) {
-    res.status(500).json({ message: "Evaluation failed to save", error: error.message });
+    res.status(500).json({ message: "Evaluation failed", error: error.message });
   }
 });
 
@@ -388,7 +336,6 @@ app.get(["/api/match", "/match"], authenticateToken, async (req, res) => {
           if (sim >= 60) { iCanTeach.push({ my_skill: mySkill.Skill_Name, their_want: theirWant.Skill_Name, similarity: sim }); teachScore = Math.max(teachScore, sim); }
         }
       }
-      
       let theyCanTeach = [];
       let learnScore = 0;
       for (const theirSkill of theirHasSkills) {
@@ -397,7 +344,6 @@ app.get(["/api/match", "/match"], authenticateToken, async (req, res) => {
           if (sim >= 60) { theyCanTeach.push({ their_skill: theirSkill.Skill_Name, my_want: myWant.Skill_Name, similarity: sim }); learnScore = Math.max(learnScore, sim); }
         }
       }
-      
       if (iCanTeach.length > 0 && theyCanTeach.length > 0) {
         matches.push({ id: otherUser.User_ID, name: otherUser.Name, email: otherUser.Email, i_can_teach: iCanTeach, they_can_teach: theyCanTeach, overall_score: Math.round((teachScore + learnScore) / 2) });
       }
@@ -475,8 +421,8 @@ app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
   }
 });
 
-// تشغيل الخادم
+// تشغيل السيرفر
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 SkillsBridge Production Backend is fully running on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 SkillsBridge is now FLYING HIGH on Groq Llama-3 Speed! Port: ${PORT}`));
 
 export default app;

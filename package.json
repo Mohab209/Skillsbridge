@@ -1,5 +1,8 @@
 {
   "name": "skillsbridge",
   "version": "1.0.0",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "groq-sdk": "^1.3.0"
+  }
 }
