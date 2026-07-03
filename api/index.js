@@ -85,7 +85,7 @@ const callGLMAPI = async (prompt) => {
         "Authorization": "Bearer " + process.env.GLM_API_KEY,
       },
       body: JSON.stringify({
-        model: "glm-4-flash",
+        model: "glm-5.2",
         messages: [
           { role: "system", content: "You are a strict JSON generator. You must always return valid raw JSON objects without any markdown formatting, text introduction, or code blocks." },
           { role: "user", content: prompt }
@@ -302,7 +302,7 @@ Return ONLY a valid JSON object following this format:
   ]
 }
 Requirements:
-1. Provide exactly 3 questions.
+1. Provide exactly 5 questions.
 2. The field "correct_answer" MUST be exactly one uppercase letter: "A", "B", "C", or "D".
 3. Do not include markdown wraps like \`\`\`json or any extra words outside the JSON object.`;
 
