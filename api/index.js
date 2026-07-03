@@ -116,7 +116,7 @@ async function validateSkillWithAI(skillName) {
 }
 
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "11.0.0" });
+  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "12.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -224,7 +224,7 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ GENERATION WITH GROQ ============
+// ============ QUIZ GENERATION (تعديل: 4 أسئلة اختيارية بالكامل) ============
 app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
@@ -234,24 +234,22 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
     if (!aiValidated || aiValidated.is_valid === false) {
       return res.status(400).json({ 
         success: false, 
-        message: `"${skill_name}" is not recognized as a valid professional or testable skill. Please enter a real skill.` 
+        message: `"${skill_name}" is not recognized as a valid professional or testable skill.` 
       });
     }
 
     const finalSkillName = aiValidated.normalized_name || skill_name.trim();
-    console.log(`Generating mixed quiz using ${AI_MODEL} for skill: ${finalSkillName}`);
+    console.log(`Generating 100% MCQ quiz for skill: ${finalSkillName}`);
 
     const chatCompletion = await groq.chat.completions.create({
       messages: [
         { 
           role: "system", 
-          content: "You are a professional technical quiz generator. You must return ONLY a valid raw JSON object matching the requested schema. No markdown formatting, no text before or after the JSON." 
+          content: "You are a professional technical quiz generator. Return ONLY a valid raw JSON object matching the schema. No markdown formatting." 
         },
         { 
           role: "user", 
-          content: `Generate a dynamic quiz for the skill "${finalSkillName}" containing exactly 4 questions:
-          - The first 3 questions MUST be multiple-choice ("type": "mcq").
-          - The 4th question MUST be a practical open-ended question ("type": "essay"). If technical, make it a coding challenge. If theoretical, make it a descriptive situational essay question.
+          content: `Generate a dynamic quiz for the skill "${finalSkillName}" containing exactly 4 multiple-choice questions ("type": "mcq"). All questions must be multi-choice.
 
           Return exact JSON structure:
           {
@@ -259,27 +257,18 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
               {
                 "type": "mcq",
                 "question": "Question text?",
-                "options": ["A) Choice 1", "B) Choice 2", "C) Choice 3", "D) Choice 4"],
+                "options": ["A) Option 1", "B) Option 2", "C) Option 3", "D) Option 4"],
                 "correct_answer": "A",
                 "explanation": "Brief explanation",
-                "topic": "Subtopic",
+                "topic": "Core concepts",
                 "difficulty": "intermediate"
-              },
-              {
-                "type": "essay",
-                "question": "Write a function that... / Explain how you would handle...",
-                "options": [],
-                "correct_answer": "Provide a sample ideal answer",
-                "explanation": "What grading criteria should look for",
-                "topic": "Practical Application",
-                "difficulty": "advanced"
               }
             ]
           }`
         }
       ],
       model: AI_MODEL,
-      temperature: 0.2,
+      temperature: 0.3,
       response_format: { type: "json_object" }
     });
 
@@ -297,71 +286,25 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ EVALUATION (مُؤمّن بالكامل ضد الـ 400) ============
+// ============ QUIZ EVALUATION (تعديل: حساب تلقائي وآمن للاختياري) ============
 app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
-    const { skill_name, quiz_questions, user_answers, frontend_score, correct_count } = req.body;
+    const { skill_name, frontend_score, correct_count, total_questions } = req.body;
     
-    // تأمين الحقول الأساسية لعدم إرجاع 400 عشوائياً
-    if (!skill_name || !user_answers) {
-      return res.status(400).json({ message: "Required fields (skill_name, user_answers) are missing" });
+    if (!skill_name) {
+      return res.status(400).json({ message: "Required fields (skill_name) missing" });
     }
     
-    let essayScorePercent = 50; 
-    let aiFeedback = "تم تسجيل إجابتك المقالية وسيتم مراجعتها.";
-
-    // التقييم الذكي للمقالي فقط لو كانت مصفوفة الأسئلة مبعوتة بالكامل
-    if (quiz_questions && Array.isArray(quiz_questions)) {
-      const essayQuestionIndex = quiz_questions.findIndex(q => q.type === "essay");
-      if (essayQuestionIndex !== -1) {
-        const questionText = quiz_questions[essayQuestionIndex].question;
-        const idealAnswer = quiz_questions[essayQuestionIndex].correct_answer;
-        const studentAnswer = user_answers[essayQuestionIndex] || "";
-
-        if (studentAnswer.trim().length > 0) {
-          try {
-            const aiEvalResponse = await groq.chat.completions.create({
-              messages: [
-                {
-                  role: "system",
-                  content: "You are an expert examiner grading an open-ended practical answer. Rate the answer from 0 to 100 and write a very short feedback in Arabic."
-                },
-                {
-                  role: "user",
-                  content: `Question: "${questionText}"
-                  Ideal Reference: "${idealAnswer}"
-                  Student Answer: "${studentAnswer}"
-                  Return structure JSON: {"score": 85, "feedback": "جيد جداً"}`
-                }
-              ],
-              model: AI_MODEL,
-              temperature: 0.1,
-              response_format: { type: "json_object" }
-            });
-
-            const aiEvalData = extractJSON(aiEvalResponse.choices[0].message.content.trim());
-            if (aiEvalData && aiEvalData.score !== undefined) {
-              essayScorePercent = parseInt(aiEvalData.score, 10);
-              aiFeedback = aiEvalData.feedback || "تم التقييم.";
-            }
-          } catch (e) {
-            console.error("AI Essay Grade Error:", e);
-          }
-        } else {
-          essayScorePercent = 0;
-          aiFeedback = "لم يتم تقديم إجابة على السؤال المقالي.";
-        }
-      }
-    }
-
-    const mcqScore = frontend_score !== undefined ? frontend_score : 100;
-    const finalPercentage = Math.round((mcqScore * 0.7) + (essayScorePercent * 0.3));
+    const finalPercentage = frontend_score !== undefined ? frontend_score : 0;
+    const questionsTotal = total_questions || 4;
+    const correctCount = correct_count || 0;
     
+    // حساب المستويات بناءً على النسبة
     let level = "beginner";
     if (finalPercentage >= 40 && finalPercentage < 75) level = "intermediate";
     if (finalPercentage >= 75) level = "advanced";
 
-    // تحديث أو إضافة المهارة في قاعدة البيانات للمستخدم
+    // تحديث أو إدخال مستوى المهارة في قاعدة البيانات
     let [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
     let skillId;
     if (skillRows.length === 0) {
@@ -371,7 +314,6 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
       skillId = skillRows[0].Skill_ID;
     }
 
-    // فحص لو المهارة مضافة مسبقاً نحدثها، لو مش مضافة ننشئها كـ HAS ومستواها الجديد
     const [checkUserSkill] = await db.query("SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ?", [req.userId, skillId]);
     if (checkUserSkill.length > 0) {
       await db.query("UPDATE user_skills SET level = ?, Type = 'HAS' WHERE User_ID = ? AND Skill_ID = ?", [level.toUpperCase(), req.userId, skillId]);
@@ -384,9 +326,8 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
       evaluation: { 
         level, 
         score: finalPercentage, 
-        mcq_points: `${correct_count !== undefined ? correct_count : 0}/3`,
-        essay_score: `${essayScorePercent}%`,
-        feedback: aiFeedback 
+        points: `${correctCount}/${questionsTotal}`,
+        feedback: finalPercentage >= 75 ? "أداء ممتاز! متمكن جداً من المهارة." : finalPercentage >= 40 ? "أداء جيد، مستواك متوسط وبإمكانك التحسن." : "تحتاج إلى مراجعة الأساسيات بشكل أكبر."
       },
       skill: skill_name
     });
@@ -502,6 +443,6 @@ app.post("/api/analytics/track", async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 Server fully running with Secure Groq Evaluation on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Server fully running with 100% MCQ Evaluation on port ${PORT}`));
 
 export default app;
