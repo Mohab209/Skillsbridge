@@ -10,26 +10,26 @@ dotenv.config();
 
 const app = express();
 
-// إعدادات الـ CORS
+// إعدادات الـ CORS لتتوافق مع الفرونت إند
 app.use(cors({
   origin: process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : ["http://localhost:5173"],
   credentials: true
 }));
 app.use(express.json());
 
-// الاتصال بقاعدة البيانات (MySQL Pool) - إعدادات إنتاجية حقيقية
+// الاتصال بقاعدة البيانات (MySQL Connection Pool) بمواصفات حقيقية
 const db = mysql.createPool({
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "skillsbridge",
   waitForConnections: true,
-  connectionLimit: 15, // رفع عدد الاتصالات المتزامنة لتفادي التعليق
+  connectionLimit: 15, // زيادة عدد الـ Connections المتزامنة لمنع الـ Timeout
   queueLimit: 0,
-  connectTimeout: 10000 // مهلة كافية لربط قاعدة البيانات بشكل مستقر
+  connectTimeout: 10000
 });
 
-// وسيط التحقق من الهوية (Authentication Middleware)
+// وسيط التحقق من الهوية الحقيقي (Authentication Middleware)
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -43,7 +43,7 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
-// ==================== دوال الذكاء الاصطناعي المساعدة (AI Helpers) ====================
+// ==================== دوال الذكاء الاصطناعي المساعدة الحقيقية (AI Helpers) ====================
 
 async function callGLMAPI(prompt) {
   try {
@@ -82,12 +82,12 @@ function extractJSON(text) {
 
 async function validateSkillWithAI(skillName) {
   const prompt = `
-Analyze the following input and determine if it represents a legitimate, learnable professional skill.
-Input: "${skillName}"
-Return strictly a valid JSON object ONLY:
+Determine whether the following input is a real learnable skill.
+Skill: ${skillName}
+Return JSON only:
 {
-  "is_valid": true or false,
-  "normalized_name": "Standardized professional name",
+  "is_valid": true,
+  "normalized_name": "Standardized Name",
   "category": "Technical" | "Creative" | "Language" | "Business" | "Soft Skill" | "Invalid"
 }
 `;
@@ -102,17 +102,13 @@ Return strictly a valid JSON object ONLY:
 
 async function generateDynamicQuizWithAI(skillName, category, level = 'Intermediate') {
   const prompt = `
-You are an expert examiner. Generate a high-quality, professional assessment quiz.
-Skill: "${skillName}"
-Category: "${category}"
-Difficulty Level: "${level}"
-
+You are an expert examiner. Generate a high-quality assessment quiz for Skill: "${skillName}", Category: "${category}", Level: "${level}".
 Return strictly a valid JSON array format of 5 questions:
 [
   {
     "id": 1,
     "question": "Question text...",
-    "options": ["Option A", "Option B", "Option C", "Option D"],
+    "options": ["A", "B", "C", "D"],
     "correct_answer": "The exact correct option text",
     "explanation": "Brief explanation"
   }
@@ -124,13 +120,13 @@ Return strictly a valid JSON array format of 5 questions:
   throw new Error("فشل توليد أسئلة الاختبار من الذكاء الاصطناعي");
 }
 
-// ==================== مسارات الصفحة الرئيسية وجلب البيانات ( لمنع الـ 404) ====================
+// ==================== مسارات الـ Routing الأساسية وصفحة البداية ====================
 
 app.get("/", (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge API Server Backend!" });
+  res.json({ message: "Welcome to SkillsBridge API Server Backend! Dashboard and Auth are active." });
 });
 
-// جلب المهارات الخاصة بالمستخدم الحالي لتعرض في الصفحة الرئيسية/الملف الشخصي
+// جلب البيانات الأساسية للمستخدم بالصفحة الرئيسية لعدم حدوث 404
 app.get("/api/skills/my-skills", authenticateToken, async (req, res) => {
   const userId = req.user.id;
   try {
@@ -144,13 +140,13 @@ app.get("/api/skills/my-skills", authenticateToken, async (req, res) => {
     res.json(skills);
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "فشل جلب قائمة المهارات الخاصة بك" });
+    res.status(500).json({ error: "فشل جلب قائمة المهارات الحقيقية الخاصة بك" });
   }
 });
 
-// ==================== مسارات التحقق والمصادقة الفعّالية الحقيقية ====================
+// ==================== نظام المصادقة الحقيقي والمستقر (Authentications) ====================
 
-// 1. إنشاء حساب تقليدي (Signup)
+// 1. تسجيل مستخدم جديد تقليدي
 app.post("/api/auth/signup", async (req, res) => {
   const name = req.body.name || req.body.Name;
   const email = req.body.email || req.body.Email;
@@ -184,11 +180,11 @@ app.post("/api/auth/signup", async (req, res) => {
     res.json({ success: true, token, user: { id: insertId, name, email } });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "حدث خطأ أثناء الاتصال بقاعدة البيانات لإنشاء الحساب" });
+    res.status(500).json({ error: "حدث خطأ داخلي أثناء حفظ الحساب الجديد" });
   }
 });
 
-// 2. تسجيل الدخول التقليدي (Login)
+// 2. تسجيل دخول تقليدي
 app.post("/api/auth/login", async (req, res) => {
   const email = req.body.email || req.body.Email;
   const password = req.body.password || req.body.Password;
@@ -209,33 +205,33 @@ app.post("/api/auth/login", async (req, res) => {
     res.json({ success: true, token, user: { id: userId, name: user.Name, email: user.Email } });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "فشل الاتصال بالخادم، يرجى التحقق من عمل قاعدة البيانات" });
+    res.status(500).json({ error: "خطأ في معالجة تسجيل الدخول، يرجى التحقق من الخادم" });
   }
 });
 
-// 3. تسجيل الدخول عبر جوجل (Google Login) - ربط حقيقي وثابت بقاعدة البيانات
+// 3. تسجيل الدخول بجوجل (Google Login) - اتصال حقيقي بالـ Database 100%
 app.post("/api/auth/google", async (req, res) => {
   const credential = req.body.credential || 
                      req.body.Credential || 
                      (req.body.credentialResponse && req.body.credentialResponse.credential) ||
                      req.body.token;
 
-  if (!credential) return res.status(400).json({ error: "رمز Google مطلوب ومفقود من الطلب" });
+  if (!credential) return res.status(400).json({ error: "رمز Google مطلوب ومفقود" });
 
   try {
     const payload = jwt.decode(credential);
-    if (!payload) return res.status(400).json({ error: "فشل فك وتحليل رمز جوجل" });
+    if (!payload) return res.status(400).json({ error: "فشل معالجة الـ Token الخاص بجوجل" });
 
     const { name, email } = payload;
     let user = null;
 
-    // استعلام فوري وحقيقي من قاعدة البيانات لمعرفة هل المستخدم مسجل أم لا
+    // استعلام فوري لمعرفة حالة التسجيل السابقة للمستخدم
     const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = ? LIMIT 1", [email.trim().toLowerCase()]);
     
     if (users && users.length > 0) {
       user = users[0];
     } else {
-      // إدخال حقيقي وثابت في الجداول لكي يحصل المستخدم على ID حقيقي تُربط به مهاراته واختباراته
+      // إدخال حقيقي وتلقائي بالـ Database لربط تقدم الحساب لاحقاً بـ ID حقيقي وثابت
       try {
         const dummySalt = crypto.randomBytes(16).toString("hex");
         const dummyHash = crypto.randomBytes(64).toString("hex");
@@ -247,7 +243,7 @@ app.post("/api/auth/google", async (req, res) => {
       } catch (err) {
         const [result] = await db.query(
           "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
-          [name, email, "google_auth_secure_bypass"]
+          [name, email, "google_auth_secure_pass"]
         );
         user = { User_ID: result.insertId, Name: name, Email: email };
       }
@@ -265,13 +261,12 @@ app.post("/api/auth/google", async (req, res) => {
       user: { id: userId, name: userName, email: userEmail } 
     });
   } catch (error) {
-    console.error("Google Login Error:", error);
-    // إرجاع خطأ صريح للمتصفح بدلاً من التلصيم ليعلم العميل بوجود مشكلة اتصال في السيرفر أو قاعدة البيانات
-    return res.status(500).json({ error: "خطأ في الاتصال بقاعدة البيانات أثناء جلب حساب جوجل الحقيقي" });
+    console.error("Google Auth Engine Error:", error);
+    return res.status(500).json({ error: "خطأ في قاعدة البيانات أثناء مزامنة حساب جوجل الحقيقي" });
   }
 });
 
-// ==================== مسارات الـ Analytics والأداء الموازي ====================
+// ==================== مسارات الـ Analytics والـ Dashboard الحقيقية ====================
 
 app.post("/api/analytics/track", (req, res) => {
   res.status(200).json({ success: true, status: "queued" });
@@ -283,7 +278,42 @@ app.post("/api/analytics/track", (req, res) => {
   ).catch(() => {});
 });
 
-// ==================== مسارات إدارة المهارات والاختبارات التفاعلية ====================
+app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
+  const { type } = req.query;
+  const data = {};
+
+  try {
+    if (type === "all" || type === "pages") {
+      const [pages] = await db.query("SELECT * FROM page_views_summary ORDER BY view_count DESC");
+      data.pages = pages;
+    }
+    
+    if (type === "all" || type === "users") {
+      const [users] = await db.query(
+        `SELECT u.User_ID, u.Name, u.Email, COUNT(DISTINCT ae.session_id) as sessions, COUNT(ae.id) as total_events, MAX(ae.created_at) as last_activity
+         FROM users u LEFT JOIN analytics_events ae ON u.User_ID = ae.user_id
+         GROUP BY u.User_ID ORDER BY last_activity DESC`
+      );
+      data.users = users;
+    }
+    
+    if (type === "all" || type === "skills") {
+      const [skills] = await db.query(
+        `SELECT s.Skill_Name, COUNT(us.ID) as total_users, SUM(CASE WHEN us.Type = 'HAS' THEN 1 ELSE 0 END) as has_count, SUM(CASE WHEN us.Type = 'WANTS' THEN 1 ELSE 0 END) as wants_count
+         FROM skills s JOIN user_skills us ON s.Skill_ID = us.Skill_ID
+         GROUP BY s.Skill_ID ORDER BY total_users DESC`
+      );
+      data.skills = skills;
+    }
+
+    res.json(data);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "فشل جلب بيانات لوحة التحليلات الحقيقية" });
+  }
+});
+
+// ==================== مسارات إدارة المهارات والاختبارات المباشرة بالـ AI ====================
 
 app.post("/api/skills/add", authenticateToken, async (req, res) => {
   const { skillName, type } = req.body;
@@ -292,9 +322,7 @@ app.post("/api/skills/add", authenticateToken, async (req, res) => {
   if (!skillName || skillName.trim() === "") return res.status(400).json({ error: "اسم المهارة مطلوب" });
 
   const validation = await validateSkillWithAI(skillName);
-  if (!validation.is_valid) {
-    return res.status(400).json({ error: "المهارة المدخلة غير صالحة للتعلم أو مرفوضة." });
-  }
+  if (!validation.is_valid) return res.status(400).json({ error: "المهارة المدخلة غير صالحة" });
 
   const finalSkillName = validation.normalized_name;
   const skillCategory = validation.category;
@@ -311,13 +339,13 @@ app.post("/api/skills/add", authenticateToken, async (req, res) => {
     }
 
     const [existing] = await db.query("SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ? AND Type = ?", [userId, skillId, type]);
-    if (existing.length > 0) return res.status(400).json({ error: "لقد أضفت هذه المهارة سابقاً في حسابك الحقيقي" });
+    if (existing.length > 0) return res.status(400).json({ error: "لقد أضفت هذه المهارة سابقاً في ملفك الحقيقي" });
 
     await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type) VALUES (?, ?, ?)", [userId, skillId, type]);
-    res.json({ success: true, message: "تمت إضافة المهارة وربطها بملفك الشخصي بنجاح", normalized_name: finalSkillName, category: skillCategory });
+    res.json({ success: true, message: "تمت إضافة المهارة بنجاح وحفظها بحسابك", normalized_name: finalSkillName, category: skillCategory });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "خطأ داخلي أثناء حفظ المهارة بقاعدة البيانات" });
+    res.status(500).json({ error: "خطأ داخلي أثناء تسجيل المهارة" });
   }
 });
 
@@ -327,7 +355,7 @@ app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
 
   try {
     const [skillData] = await db.query("SELECT Skill_Name, Category FROM skills WHERE Skill_ID = ?", [skillId]);
-    if (skillData.length === 0) return res.status(404).json({ error: "المهارة غير مسجلة في النظام" });
+    if (skillData.length === 0) return res.status(404).json({ error: "المهارة غير مسجلة في قاعدة البيانات" });
 
     const { Skill_Name, Category } = skillData[0];
     const quizQuestions = await generateDynamicQuizWithAI(Skill_Name, Category, level || "Intermediate");
@@ -335,10 +363,10 @@ app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
     res.json({ skill_id: skillId, skill_name: Skill_Name, category: Category, level: level || "Intermediate", questions: quizQuestions });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "فشل توليد الأسئلة من خلال الـ AI؛ يرجى التحقق من الـ API Key الخاص بك." });
+    res.status(500).json({ error: "فشل توليد أسئلة الاختبار التفاعلية عبر الـ AI" });
   }
 });
 
-// تشغيل الخادم
+// تشغيل الخادم والإنصات للمنفذ
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 SkillsBridge Production Server fully live on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Production Server fully operational and listening on port ${PORT}`));
