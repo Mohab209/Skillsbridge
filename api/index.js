@@ -623,4 +623,151 @@ app.post("/api/chat/messages", authenticateToken, async (req, res) => {
   }
 });
 
+
+// ============ ANALYTICS TRACKING ============
+
+// Track analytics event (public endpoint - no auth required)
+app.post("/api/analytics/track", async (req, res) => {
+  try {
+    const { event_type, page_url, referrer, session_id, metadata } = req.body;
+    const user_agent = req.headers["user-agent"] || null;
+    const ip_address = req.headers["x-forwarded-for"] || req.ip || null;
+    
+    // Get user_id from token if available
+    let user_id = null;
+    const authHeader = req.headers["authorization"];
+    if (authHeader) {
+      try {
+        const token = authHeader.split(" ")[1];
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        user_id = decoded.id;
+      } catch (e) {
+        // Token invalid, continue without user_id
+      }
+    }
+    
+    // Insert event
+    await db.query(
+      "INSERT INTO analytics_events (user_id, event_type, page_url, referrer, user_agent, ip_address, session_id, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [user_id, event_type || "page_view", page_url || "/", referrer || null, user_agent, ip_address, session_id || null, JSON.stringify(metadata || {})]
+    );
+    
+    // Update or insert page view summary
+    if (event_type === "page_view" && page_url) {
+      await db.query(
+        `INSERT INTO page_views_summary (page_url, view_count, unique_visitors) 
+         VALUES (?, 1, 1) 
+         ON DUPLICATE KEY UPDATE 
+           view_count = view_count + 1,
+           unique_visitors = unique_visitors + 1,
+           last_viewed = CURRENT_TIMESTAMP`,
+        [page_url]
+      );
+    }
+    
+    // Update or create session
+    if (session_id) {
+      await db.query(
+        `INSERT INTO analytics_sessions (session_id, user_id, page_views) 
+         VALUES (?, ?, 1) 
+         ON DUPLICATE KEY UPDATE 
+           page_views = page_views + 1,
+           user_id = COALESCE(VALUES(user_id), user_id)`,
+        [session_id, user_id]
+      );
+    }
+    
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Analytics tracking error:", error);
+    res.status(500).json({ message: "Tracking failed", error: error.message });
+  }
+});
+
+// Data Team API - Get all analytics data (protected by API key)
+app.get("/api/analytics/export", async (req, res) => {
+  try {
+    // Check API key
+    const apiKey = req.headers["x-api-key"];
+    const expectedKey = process.env.DATA_TEAM_API_KEY;
+    
+    if (!expectedKey || apiKey !== expectedKey) {
+      return res.status(401).json({ message: "Invalid API key" });
+    }
+    
+    const { period = "30d", type = "all" } = req.query;
+    
+    let dateFilter = "created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)";
+    if (period === "7d") dateFilter = "created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)";
+    else if (period === "24h") dateFilter = "created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)";
+    else if (period === "all") dateFilter = "1=1";
+    
+    let data = {};
+    
+    if (type === "all" || type === "events") {
+      const [events] = await db.query(
+        "SELECT * FROM analytics_events WHERE " + dateFilter + " ORDER BY created_at DESC"
+      );
+      data.events = events;
+    }
+    
+    if (type === "all" || type === "sessions") {
+      const [sessions] = await db.query(
+        "SELECT * FROM analytics_sessions ORDER BY started_at DESC"
+      );
+      data.sessions = sessions;
+    }
+    
+    if (type === "all" || type === "pages") {
+      const [pages] = await db.query(
+        "SELECT * FROM page_views_summary ORDER BY view_count DESC"
+      );
+      data.pages = pages;
+    }
+    
+    if (type === "all" || type === "users") {
+      const [users] = await db.query(
+        `SELECT 
+          u.User_ID,
+          u.Name,
+          u.Email,
+          COUNT(DISTINCT ae.session_id) as sessions,
+          COUNT(ae.id) as total_events,
+          MAX(ae.created_at) as last_activity
+         FROM users u
+         LEFT JOIN analytics_events ae ON u.User_ID = ae.user_id
+         GROUP BY u.User_ID
+         ORDER BY last_activity DESC`
+      );
+      data.users = users;
+    }
+    
+    if (type === "all" || type === "skills") {
+      const [skills] = await db.query(
+        `SELECT 
+          s.Skill_Name,
+          COUNT(us.ID) as total_users,
+          SUM(CASE WHEN us.Type = 'HAS' THEN 1 ELSE 0 END) as has_count,
+          SUM(CASE WHEN us.Type = 'WANTS' THEN 1 ELSE 0 END) as wants_count
+         FROM skills s
+         JOIN user_skills us ON s.Skill_ID = us.Skill_ID
+         GROUP BY s.Skill_ID
+         ORDER BY total_users DESC`
+      );
+      data.skills = skills;
+    }
+    
+    res.json({ 
+      success: true, 
+      data: data,
+      period: period,
+      exported_at: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error("Analytics export error:", error);
+    res.status(500).json({ message: "Export failed", error: error.message });
+  }
+});
+
+
 export default app;

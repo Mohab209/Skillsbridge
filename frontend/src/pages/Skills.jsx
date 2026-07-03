@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import api from "../api/api.js";
+import analytics from "../analytics.js";
 import { useLanguage } from "../context/LanguageContext.jsx";
 
 const Skills = () => {
@@ -228,6 +229,7 @@ const Skills = () => {
       }
       
       setQuizResult(evaluation);
+      analytics.trackQuizCompletion(formData.skill_name, evaluation.level, evaluation.score);
       setQuizStep(2);
       
       await addSkillToDatabase(evaluation.level);
@@ -250,6 +252,7 @@ const Skills = () => {
       };
       
       await api.post("/user-skills", payload);
+      analytics.trackSkillAddition(formData.skill_name, formData.type);
       setShowForm(false);
       setFormData({ skill_name: "", type: "HAS" });
       await fetchSkills();

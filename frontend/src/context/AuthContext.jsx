@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import api from "../api/api.js";
+import analytics from "../analytics.js";
 
 const AuthContext = createContext();
 
@@ -37,6 +38,7 @@ export const AuthProvider = ({ children }) => {
     const { token, user: userData } = response.data;
     
     localStorage.setItem("token", token);
+      analytics.trackAuth("email", true);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
     return userData;
@@ -48,6 +50,7 @@ export const AuthProvider = ({ children }) => {
     const { token, user: userData } = response.data;
     
     localStorage.setItem("token", token);
+      analytics.trackAuth("email", true);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
     return userData;

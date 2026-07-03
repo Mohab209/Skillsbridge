@@ -8,6 +8,10 @@ import { LanguageProvider } from "./context/LanguageContext.jsx";
 import App from "./App.jsx";
 import "./index.css";
 import "./scrollAnimations.js";
+import { initAnalytics } from "./analytics.js";
+
+// Initialize analytics tracking
+initAnalytics();
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
