@@ -211,7 +211,7 @@ app.post("/api/auth/google", async (req, res) => {
     let userId;
     if (users.length === 0) {
       const [result] = await db.query(
-        "INSERT INTO users (Email, Name) VALUES (?, ?)",
+        "INSERT INTO users (Email, Name, Password_Hash) VALUES (?, ?, NULL)",
         [email, name]
       );
       userId = result.insertId;
