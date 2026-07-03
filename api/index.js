@@ -25,7 +25,7 @@ const db = mysql.createPool({
   password: process.env.DB_PASS,
   database: process.env.DB_NAME,
   waitForConnections: true,
-  connectionLimit: 15, // رفع الحد الأقصى للاتصالات المتزامنة لتفادي الـ Timeout
+  connectionLimit: 15,
   queueLimit: 0,
   timezone: "Z",
   ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false
@@ -74,10 +74,10 @@ const calculateSimilarity = (skill1, skill2) => {
   return 0;
 };
 
-// دالة الاتصال بـ GLM API
+// دالة الاتصال بـ GLM API معدلة لإجبار الموديل على إرجاع JSON نقي ومستقر
 const callGLMAPI = async (prompt) => {
   try {
-    console.log("Calling GLM API...");
+    console.log("Calling GLM API for Quiz/Validation...");
     const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
       method: "POST",
       headers: {
@@ -87,7 +87,8 @@ const callGLMAPI = async (prompt) => {
       body: JSON.stringify({
         model: "glm-4-flash",
         messages: [{ role: "user", content: prompt }],
-        temperature: 0.7,
+        temperature: 0.2, // درجة حرارة منخفضة لضمان الالتزام الشديد بالقواعد والـ JSON
+        response_format: { type: "json_object" } // ميزة إجبار الموديل على إخراج JSON خالص
       }),
     });
     
@@ -128,9 +129,8 @@ async function validateSkillWithAI(skillName) {
 }
 
 // ============ HEALTH & HOME ROUTES ============
-// دعم المسار الرئيسي والـ api منعاً للـ 404
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge API Server Backend!", version: "4.0.0" });
+  res.json({ message: "Welcome to SkillsBridge API Server Backend!", version: "4.5.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -142,7 +142,7 @@ app.get(["/health", "/api/health"], async (req, res) => {
   }
 });
 
-// ============ AUTHENTICATIONS (علاج مشكلة جوجل والـ Register) ============
+// ============ AUTHENTICATIONS ============
 const googleLoginHandler = async (req, res) => {
   try {
     const { token, email, name, picture } = req.body;
@@ -150,7 +150,6 @@ const googleLoginHandler = async (req, res) => {
       return res.status(400).json({ message: "Email and name required" });
     }
     
-    // استعلام حقيقي ومباشر من قاعدة البيانات
     let [users] = await db.query("SELECT User_ID, Email, Name FROM users WHERE Email = ?", [email.trim()]);
     let userId;
     
@@ -176,7 +175,6 @@ const googleLoginHandler = async (req, res) => {
   }
 };
 
-// دعم الـ Route بوجود api وبدونها لحل مشكلة طلب الفرونت إند مباشرة
 app.post("/api/auth/google", googleLoginHandler);
 app.post("/auth/google", googleLoginHandler);
 
@@ -227,7 +225,7 @@ const loginHandler = async (req, res) => {
 app.post("/api/auth/login", loginHandler);
 app.post("/auth/login", loginHandler);
 
-// ============ USER SKILLS (تم إصلاح الـ Bug هنا) ============
+// ============ USER SKILLS ============
 app.get(["/api/user-skills", "/user-skills"], authenticateToken, async (req, res) => {
   try {
     const [skills] = await db.query(
@@ -245,7 +243,6 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
     const { skill_name, type, skill_level } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
-    // التحقق الفعلي بالـ AI
     const aiValidated = await validateSkillWithAI(skill_name);
     const finalSkillName = aiValidated.normalized_name || skill_name.trim();
 
@@ -253,7 +250,6 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
     let skillId;
     
     if (skill.length === 0) {
-      // إصلاح الخطأ الحرج: استبدال المتغير غير المعرّف بـ finalSkillName الحقيقي
       const [result] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [finalSkillName]);
       skillId = result.insertId;
     } else {
@@ -281,13 +277,33 @@ app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, asyn
   }
 });
 
-// ============ QUIZ GENERATION ============
+// ============ QUIZ GENERATION (تحديث صارم بالـ JSON) ============
 app.post(["/api/assessment/questions", "/assessment/questions"], authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
-    const prompt = `You are an expert assessor.\nSkill:\n${skill_name}\nGenerate 4 CLEAR questions in JSON format...`;
+    const prompt = `
+You are an expert technical assessor.
+Generate a high-quality professional quiz for the skill: "${skill_name}".
+The quiz must contain exactly 4 multiple-choice questions (MCQs).
+
+You MUST return a JSON object with a single key "questions" holding an array of 4 objects.
+Each question object MUST strictly follow this structure:
+{
+  "type": "mcq",
+  "question": "The question text here?",
+  "options": ["A) Choice one", "B) Choice two", "C) Choice three", "D) Choice four"],
+  "correct_answer": "A", 
+  "explanation": "Brief reasoning why this option is correct.",
+  "topic": "Subtopic name",
+  "difficulty": "intermediate"
+}
+
+Note: "correct_answer" must be just the letter representing the correct choice (e.g., "A", "B", "C", or "D").
+Return ONLY the raw JSON object. No markdown wrappers.
+`;
+
     const aiResponse = await callGLMAPI(prompt);
     let quizData = aiResponse ? extractJSON(aiResponse) : null;
     
@@ -296,40 +312,63 @@ app.post(["/api/assessment/questions", "/assessment/questions"], authenticateTok
         questions: [
           {
             type: "mcq",
-            question: "Which of the following is the MAIN purpose of " + skill_name + "?",
-            options: ["A) To replace tools", "B) To solve domain problems efficiently", "C) Speed up PCs", "D) None"],
-            correct_answer: "B",
-            explanation: "Solves domain problems efficiently.",
-            topic: "Core Purpose",
-            difficulty: "beginner"
+            question: "Which of the following best describes the core practical application of " + skill_name + "?",
+            options: ["A) Standard baseline workflows and automation", "B) Complete replacement of manual oversight", "C) Temporary storage optimizations", "D) None of the above"],
+            correct_answer: "A",
+            explanation: "Standard workflows represent the core implementation of " + skill_name + ".",
+            topic: "Core Application",
+            difficulty: "intermediate"
           }
         ]
       };
     }
     res.json({ success: true, quiz: quizData });
   } catch (error) {
-    res.status(500).json({ message: "Failed to generate quiz", error: error.message });
+    res.status(500).json({ message: "Failed to generate dynamic quiz", error: error.message });
   }
 });
 
-// ============ QUIZ EVALUATION ============
+// ============ QUIZ EVALUATION (حفظ ومزامنة المستوى الفعلي بالـ DB) ============
 app.post(["/api/assessment/evaluate-quiz", "/assessment/evaluate-quiz"], authenticateToken, async (req, res) => {
   try {
     const { skill_name, answers, frontend_score, frontend_level, correct_count } = req.body;
     if (!skill_name || !answers) return res.status(400).json({ message: "Required fields missing" });
     
+    const totalQuestions = answers.length || 4;
     let correctCount = correct_count || 0;
-    const totalQuestions = answers.length;
-    const percentage = frontend_score || Math.round((correctCount / totalQuestions) * 100);
-    const level = frontend_level || (percentage >= 70 ? "advanced" : "beginner");
+    
+    if (correct_count === undefined && frontend_score !== undefined) {
+      correctCount = Math.round((frontend_score / 100) * totalQuestions);
+    }
+    
+    const percentage = frontend_score !== undefined ? frontend_score : Math.round((correctCount / totalQuestions) * 100);
+    
+    let level = "beginner";
+    if (percentage >= 40 && percentage < 75) level = "intermediate";
+    if (percentage >= 75) level = "advanced";
+
+    // البحث عن الـ Skill_ID لتحديث الجداول الحقيقية
+    const [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
+    if (skillRows.length > 0) {
+      const skillId = skillRows[0].Skill_ID;
+      await db.query(
+        "UPDATE user_skills SET level = ? WHERE User_ID = ? AND Skill_ID = ?",
+        [level.toUpperCase(), req.userId, skillId]
+      );
+    }
     
     res.json({
       success: true,
-      evaluation: { level, score: percentage, total_points: `${correctCount}/${totalQuestions}`, feedback: "Evaluation completed." },
+      evaluation: {
+        level: level,
+        score: percentage,
+        total_points: `${correctCount}/${totalQuestions}`,
+        feedback: `Evaluation completed successfully. Your level is saved as ${level}.`
+      },
       skill: skill_name
     });
   } catch (error) {
-    res.status(500).json({ message: "Evaluation failed", error: error.message });
+    res.status(500).json({ message: "Evaluation failed to save", error: error.message });
   }
 });
 
@@ -442,7 +481,7 @@ app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
   }
 });
 
-// تشغيل الخادم
+// تشغيل الخادم والإنصات للمنفذ
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => console.log(`🚀 SkillsBridge Production Backend is fully running on port ${PORT}`));
 
