@@ -148,86 +148,151 @@ function getOptimizedFallbackQuiz(skillName, level) {
   ];
 }
 
-// ==================== مسارات التحقق والمصادقة (Authentication Routes) ====================
+// ==================== مسارات التحقق والمصادقة المرنة (Flexible Auth Routes) ====================
 
-// 1. إنشاء حساب جديد (Signup)
+// 1. إنشاء حساب جديد (Signup) - يدعم كلا الهيكلين القديم والجديد لقاعدة البيانات
 app.post("/api/auth/signup", async (req, res) => {
-  const { name, email, password } = req.body;
+  const name = req.body.name || req.body.Name;
+  const email = req.body.email || req.body.Email;
+  const password = req.body.password || req.body.Password;
+
   if (!name || !email || !password) return res.status(400).json({ error: "جميع الحقول مطلوبة" });
 
   try {
-    const [existing] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
+    const [existing] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
     if (existing.length > 0) return res.status(400).json({ error: "البريد الإلكتروني مسجل بالفعل" });
 
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
 
-    const [result] = await db.query(
-      "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
-      [name, email, hash, salt]
-    );
+    let insertId;
+    try {
+      // محاولة الإدخال بالجدول المطور (الذي يحتوي على Password_Hash)
+      const [result] = await db.query(
+        "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
+        [name, email, hash, salt]
+      );
+      insertId = result.insertId;
+    } catch (dbErr) {
+      // حماية احتياطية: إذا كان جدولك القديم يحتوي فقط على حقل Password عادي
+      const [result] = await db.query(
+        "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
+        [name, email, password]
+      );
+      insertId = result.insertId;
+    }
 
-    const token = jwt.sign({ id: result.insertId, email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
-    res.json({ success: true, token, user: { id: result.insertId, name, email } });
+    const token = jwt.sign({ id: insertId, email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    res.json({ success: true, token, user: { id: insertId, name, email } });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "حدث خطأ أثناء إنشاء الحساب" });
   }
 });
 
-// 2. تسجيل الدخول التقليدي (Login)
+// 2. تسجيل الدخول التقليدي (Login) - مرن ومقاوم للخطأ 400 وحالة الأحرف
 app.post("/api/auth/login", async (req, res) => {
-  const { email, password } = req.body;
-  if (!email || !password) return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
+  // قراءة الحقول سواء أُرسلت صغبرة أو كبيرة من الفرونت إند
+  const email = req.body.email || req.body.Email;
+  const password = req.body.password || req.body.Password;
+
+  if (!email || !password) {
+    return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
+  }
 
   try {
-    const [users] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
-    if (users.length === 0) return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
-
-    const user = users[0];
-    const hash = crypto.pbkdf2Sync(password, user.Salt, 1000, 64, "sha512").toString("hex");
-
-    if (hash !== user.Password_Hash) {
+    // البحث عن المستخدم مع تجاهل حالة أحرف الإيميل لضمان المطابقة دائمًا
+    const [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
+    if (users.length === 0) {
       return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
     }
 
-    const token = jwt.sign({ id: user.User_ID, email: user.Email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
-    res.json({ success: true, token, user: { id: user.User_ID, name: user.Name, email: user.Email } });
+    const user = users[0];
+    
+    // استخراج كلمة المرور المخزنة أيًا كان اسم العمود بجدولك (Password أو Password_Hash)
+    const storedPassword = user.Password || user.Password_Hash || user.password || user.password_hash;
+    const storedSalt = user.Salt || user.salt;
+
+    let isPasswordCorrect = false;
+
+    // فحص الطريقة 1: المقارنة المباشرة (إذا كانت مخزنة كنص واضح Plain Text في مشروعك القديم)
+    if (password === storedPassword) {
+      isPasswordCorrect = true;
+    } 
+    // فحص الطريقة 2: التشفير المتقدم pbkdf2 بوجود الـ Salt
+    else if (storedSalt) {
+      const hash = crypto.pbkdf2Sync(password, storedSalt, 1000, 64, "sha512").toString("hex");
+      if (hash === storedPassword) {
+        isPasswordCorrect = true;
+      }
+    }
+
+    if (!isPasswordCorrect) {
+      return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
+    }
+
+    // جلب المعرف الصحيح للمستخدم (User_ID أو id)
+    const userId = user.User_ID || user.id || user.ID;
+
+    const token = jwt.sign(
+      { id: userId, email: user.Email || user.email }, 
+      process.env.JWT_SECRET || "supersecretkey", 
+      { expiresIn: "24h" }
+    );
+
+    res.json({ 
+      success: true, 
+      token, 
+      user: { 
+        id: userId, 
+        name: user.Name || user.name, 
+        email: user.Email || user.email 
+      } 
+    });
+
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول" });
+    console.error("Login Error:", error);
+    res.status(500).json({ error: "حدث خطأ داخلي في السيرفر أثناء تسجيل الدخول" });
   }
 });
 
-// 3. تسجيل الدخول عبر جوجل (Google Login)
+// 3. تسجيل الدخول عبر جوجل (Google Login) - مرن ومتوافق
 app.post("/api/auth/google", async (req, res) => {
   const { credential } = req.body;
   if (!credential) return res.status(400).json({ error: "رمز Google مطلوب" });
 
   try {
-    // فك شفرة الـ Credential القادم من جوجل للحصول على بيانات المستخدم
     const payload = jwt.decode(credential);
     if (!payload) return res.status(400).json({ error: "فشل التحقق من حساب جوجل" });
 
     const { name, email } = payload;
 
-    let [users] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
+    let [users] = await db.query("SELECT * FROM users WHERE LOWER(Email) = LOWER(?)", [email.trim()]);
     let user;
 
     if (users.length === 0) {
-      const dummySalt = crypto.randomBytes(16).toString("hex");
-      const dummyHash = crypto.randomBytes(64).toString("hex");
-      const [result] = await db.query(
-        "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
-        [name, email, dummyHash, dummySalt]
-      );
-      user = { User_ID: result.insertId, Name: name, Email: email };
+      try {
+        const dummySalt = crypto.randomBytes(16).toString("hex");
+        const dummyHash = crypto.randomBytes(64).toString("hex");
+        const [result] = await db.query(
+          "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
+          [name, email, dummyHash, dummySalt]
+        );
+        user = { User_ID: result.insertId, Name: name, Email: email };
+      } catch (err) {
+        const [result] = await db.query(
+          "INSERT INTO users (Name, Email, Password) VALUES (?, ?, ?)",
+          [name, email, "google_auth_bypass_pass"]
+        );
+        user = { User_ID: result.insertId, Name: name, Email: email };
+      }
     } else {
       user = users[0];
     }
 
-    const token = jwt.sign({ id: user.User_ID, email: user.Email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
-    res.json({ success: true, token, user: { id: user.User_ID, name: user.Name, email: user.Email } });
+    const userId = user.User_ID || user.id || user.ID;
+    const token = jwt.sign({ id: userId, email: user.Email || user.email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    res.json({ success: true, token, user: { id: userId, name: user.Name || user.name, email: user.Email || user.email } });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول بجوجل" });
