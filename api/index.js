@@ -646,10 +646,25 @@ app.post("/api/analytics/track", async (req, res) => {
       }
     }
     
+    // Prefer user_id from body, fallback to token
+    const final_user_id = req.body.user_id || user_id;
+    
+    // Skip tracking if it's a bot (HeadlessChrome)
+    const is_bot = user_agent && (
+      user_agent.includes('HeadlessChrome') || 
+      user_agent.includes('bot') || 
+      user_agent.includes('crawler') ||
+      user_agent.includes('spider')
+    );
+    
+    if (is_bot) {
+      return res.json({ success: true, skipped: true });
+    }
+    
     // Insert event
     await db.query(
       "INSERT INTO analytics_events (user_id, event_type, page_url, referrer, user_agent, ip_address, session_id, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [user_id, event_type || "page_view", page_url || "/", referrer || null, user_agent, ip_address, session_id || null, JSON.stringify(metadata || {})]
+      [final_user_id, event_type || "page_view", page_url || "/", referrer || null, user_agent, ip_address, session_id || null, JSON.stringify(metadata || {})]
     );
     
     // Update or insert page view summary

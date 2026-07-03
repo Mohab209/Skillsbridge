@@ -25,7 +25,8 @@ export const AuthProvider = ({ children }) => {
         setUser(JSON.parse(userData));
       } catch (err) {
         console.error("Failed to parse user data:", err);
-        localStorage.removeItem("token");
+        analytics.trackLogout();
+    localStorage.removeItem("token");
         localStorage.removeItem("user");
       }
     }
@@ -38,7 +39,7 @@ export const AuthProvider = ({ children }) => {
     const { token, user: userData } = response.data;
     
     localStorage.setItem("token", token);
-      analytics.trackAuth("email", true);
+      analytics.trackAuth("email", true, userData.id);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
     return userData;
@@ -50,7 +51,7 @@ export const AuthProvider = ({ children }) => {
     const { token, user: userData } = response.data;
     
     localStorage.setItem("token", token);
-      analytics.trackAuth("email", true);
+      analytics.trackAuth("email", true, userData.id);
     localStorage.setItem("user", JSON.stringify(userData));
     setUser(userData);
     return userData;
@@ -97,6 +98,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     console.log("Logout");
+    analytics.trackLogout();
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setUser(null);
