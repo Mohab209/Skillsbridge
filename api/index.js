@@ -10,14 +10,14 @@ dotenv.config();
 
 const app = express();
 
-// إعدادات الـ CORS وحماية المسارات
+// إعدادات الـ CORS
 app.use(cors({
   origin: process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : ["http://localhost:5173"],
   credentials: true
 }));
 app.use(express.json());
 
-// إعداد الاتصال بقاعدة البيانات (MySQL Pool)
+// الاتصال بقاعدة البيانات (MySQL Pool)
 const db = mysql.createPool({
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "root",
@@ -42,7 +42,8 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
-// دالة مساعدة للاتصال بـ API الذكاء الاصطناعي (GLM API)
+// ==================== دوال الذكاء الاصطناعي المساعدة (AI Helpers) ====================
+
 async function callGLMAPI(prompt) {
   try {
     const response = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
@@ -54,7 +55,7 @@ async function callGLMAPI(prompt) {
       body: JSON.stringify({
         model: "glm-4-flash",
         messages: [{ role: "user", content: prompt }],
-        temperature: 0.3 // درجة منخفضة لضمان استجابة منطقية وصارمة بدون عشوائية
+        temperature: 0.3
       })
     });
     const data = await response.json();
@@ -65,36 +66,27 @@ async function callGLMAPI(prompt) {
   }
 }
 
-// دالة مساعدة لاستخراج الـ JSON من ردود الذكاء الاصطناعي بأمان
 function extractJSON(text) {
   try {
     const jsonMatch = text.match(/\{[\s\S]*\}|\[[\s\S]*\]/);
-    if (jsonMatch) {
-      return JSON.parse(jsonMatch[0]);
-    }
+    if (jsonMatch) return JSON.parse(jsonMatch[0]);
     return JSON.parse(text);
   } catch {
     return null;
   }
 }
 
-/**
- * 1. نظام التحقق الصارم من المهارات (Skill Validation System)
- * يقوم بفحص المدخلات وتصنيفها أو رفضها مع تقديم السبب
- */
 async function validateSkillWithAI(skillName) {
   const prompt = `
 Analyze the following input and determine if it represents a legitimate, learnable professional, creative, academic, or soft skill.
-
 Input: "${skillName}"
-
 Strict Rules:
 1. Reject completely random text, gibberish, single characters, or meaningless words (e.g., "asdasd", "xyz", "hello").
-2. Reject physical objects, foods, drinks, or everyday actions that aren't professional/learnable skills (e.g., "apple", "drinking water", "sleeping", "watching tv").
-3. Accept valid technical skills (e.g., "React.js", "Python"), creative skills (e.g., "UI/UX Design", "Oil Painting"), business skills (e.g., "SEO", "Accounting"), languages (e.g., "Conversational French"), and soft skills (e.g., "Public Speaking").
+2. Reject physical objects, foods, drinks, or everyday actions that aren't skills (e.g., "apple", "sleeping", "watching tv").
+3. Accept valid technical, creative, business skills, languages, and professional soft skills.
 4. Normalize the skill name to its standard professional title (e.g., "coding in python" -> "Python Programming").
 
-Return strictly a valid JSON object ONLY, with no markdown formatting outside the JSON:
+Return strictly a valid JSON object ONLY:
 {
   "is_valid": true or false,
   "normalized_name": "Standardized professional name or empty string if invalid",
@@ -102,187 +94,239 @@ Return strictly a valid JSON object ONLY, with no markdown formatting outside th
   "rejection_reason": "Brief explanation in Arabic if is_valid is false, otherwise empty"
 }
 `;
-
   try {
     const aiResponse = await callGLMAPI(prompt);
     const result = extractJSON(aiResponse);
-    return result || { is_valid: false, normalized_name: skillName.trim(), category: "Invalid", rejection_reason: "فشل التحقق من بنية البيانات." };
+    return result || { is_valid: false, normalized_name: skillName.trim(), category: "Invalid", rejection_reason: "فشل في معالجة البيانات." };
   } catch {
-    // حمائية احتياطية في حال تعطل الـ API
-    return { is_valid: true, normalized_name: skillName.trim(), category: "General" };
+    return { is_valid: true, normalized_name: skillName.trim(), category: "General", rejection_reason: "" };
   }
 }
 
-/**
- * 2. نظام توليد الاختبارات الديناميكي عالي القيمة
- * يتغير نمط الأسئلة كلياً حسب نوع المهارة ومستوى الصعوبة المطلوب
- */
 async function generateDynamicQuizWithAI(skillName, category, level = 'Intermediate') {
   const prompt = `
-You are an expert academic and industry examiner. Generate a high-quality, professional, and deep assessment quiz.
+You are an expert examiner. Generate a high-quality, professional assessment quiz.
 Skill: "${skillName}"
 Category: "${category}"
 Difficulty Level: "${level}"
 
-Strict Guidelines for Value & Quality:
-1. Avoid generic, repetitive, or superficial questions. Questions must test actual working knowledge, concepts, or problem-solving.
-2. Structure the 5 questions dynamically based on the Category:
-   - Technical: Include code snippet analysis, debugging scenarios, architectural trade-offs, or tool workflows.
-   - Language: Focus on contextual grammar, professional translation, advanced idioms, or error correction.
-   - Business / Soft Skill: Use situational judgment tests (SJTs), practical case studies, or core methodology constraints.
-   - Creative: Test design principles, composition guidelines, asset pipeline workflows, or color theory.
-3. Every question must be a Multiple Choice Question (MCQ) with 4 choices. The wrong choices must be plausible and professional.
+Strict Guidelines:
+1. Questions must test actual working knowledge and problem-solving, avoid superficial questions.
+2. Structure the 5 questions dynamically based on the Category (e.g., code debugging for Technical, situational scenarios for Business/Soft Skills).
+3. Every question must be an MCQ with 4 plausible choices.
 
-Return strictly a valid JSON array of objects with this format:
+Return strictly a valid JSON array format:
 [
   {
     "id": 1,
-    "question": "The comprehensive and deep question text here...",
-    "options": ["Option A", "Option B", "Option C", "Option D"],
-    "correct_answer": "The exact text of the correct option",
-    "explanation": "A professional explanation of why this answer is correct and why others are wrong."
+    "question": "Question text...",
+    "options": ["A", "B", "C", "D"],
+    "correct_answer": "The exact correct option text",
+    "explanation": "Why it is correct..."
   }
 ]
 `;
-
   try {
     const aiResponse = await callGLMAPI(prompt);
     const quizData = extractJSON(aiResponse);
     if (Array.isArray(quizData) && quizData.length > 0) return quizData;
-    throw new Error("Invalid AI Quiz Structure");
-  } catch (error) {
-    console.error("Quiz generation fallback triggered:", error);
+    throw new Error("Invalid structure");
+  } catch {
     return getOptimizedFallbackQuiz(skillName, level);
   }
 }
 
-// دالة لتوليد اختبار احتياطي ذكي عند انقطاع الـ API
 function getOptimizedFallbackQuiz(skillName, level) {
   return [
     {
       id: 1,
-      question: `ما هو المفهوم الأساسي والأهم لضمان تطبيق مهارة (${skillName}) بكفاءة عالية بمستوى ${level}؟`,
-      options: ["التخطيط المسبق ودراسة المتطلبات القياسية", "التطبيق العشوائي السريع دون مراجعة", "تجاهل معايير الجودة والأداء", "الاعتماد الكامل على النماذج الجاهزة دون فهم"],
-      correct_answer: "التخطيط المسبق ودراسة المتطلبات القياسية",
-      explanation: "التخطيط وفهم المعايير القياسية هو الحجر الأساس لأي مهارة احترافية لتفادي الأخطاء في الإنتاج."
-    },
-    {
-      id: 2,
-      question: `عند مواجهة تحدي معقد أو غير متوقع أثناء ممارسة (${skillName})، ما هو التصرف المنهجي الأمثل؟`,
-      options: ["تفكيك المشكلة إلى أجزاء أصغر وتحليل جذورها بالاعتماد على التوثيق الرسمي", "التوقف الفوري عن ممارسة العمل وتغيير المجال", "تخمين الحلول عشوائياً بشكل متكرر", "تجاوز العائق والاستمرار في الخطوات التالية دون حله"],
-      correct_answer: "تفكيك المشكلة إلى أجزاء أصغر وتحليل جذورها بالاعتماد على التوثيق الرسمي",
-      explanation: "المنهجية التحليلية ومراجعة التوثيقات المعتمدة هي ما يميز المحترف عن المبتدئ."
+      question: `ما هو المفهوم الأساسي لضمان تطبيق مهارة (${skillName}) بكفاءة عالية بمستوى ${level}؟`,
+      options: ["التخطيط المسبق ودراسة المتطلبات", "التطبيق العشوائي السريع", "تجاهل المعايير القياسية", "الاعتماد على النماذج الجاهزة دون فهم"],
+      correct_answer: "التخطيط المسبق ودراسة المتطلبات",
+      explanation: "التخطيط وفهم المتطلبات هو أساس أي عمل احترافي لتقليل الأخطاء."
     }
   ];
 }
 
-// ==================== الـ ENDPOINTS الأساسية للمشروع ====================
+// ==================== مسارات التحقق والمصادقة (Authentication Routes) ====================
 
-// 1. مسار إضافة مهارة جديدة للمستخدم مع ميزة التحقق الصارم والتصنيف
+// 1. إنشاء حساب جديد (Signup)
+app.post("/api/auth/signup", async (req, res) => {
+  const { name, email, password } = req.body;
+  if (!name || !email || !password) return res.status(400).json({ error: "جميع الحقول مطلوبة" });
+
+  try {
+    const [existing] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
+    if (existing.length > 0) return res.status(400).json({ error: "البريد الإلكتروني مسجل بالفعل" });
+
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, "sha512").toString("hex");
+
+    const [result] = await db.query(
+      "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
+      [name, email, hash, salt]
+    );
+
+    const token = jwt.sign({ id: result.insertId, email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    res.json({ success: true, token, user: { id: result.insertId, name, email } });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "حدث خطأ أثناء إنشاء الحساب" });
+  }
+});
+
+// 2. تسجيل الدخول التقليدي (Login)
+app.post("/api/auth/login", async (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) return res.status(400).json({ error: "البريد الإلكتروني وكلمة المرور مطلوبان" });
+
+  try {
+    const [users] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
+    if (users.length === 0) return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
+
+    const user = users[0];
+    const hash = crypto.pbkdf2Sync(password, user.Salt, 1000, 64, "sha512").toString("hex");
+
+    if (hash !== user.Password_Hash) {
+      return res.status(400).json({ error: "البيانات المدخلة غير صحيحة" });
+    }
+
+    const token = jwt.sign({ id: user.User_ID, email: user.Email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    res.json({ success: true, token, user: { id: user.User_ID, name: user.Name, email: user.Email } });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول" });
+  }
+});
+
+// 3. تسجيل الدخول عبر جوجل (Google Login)
+app.post("/api/auth/google", async (req, res) => {
+  const { credential } = req.body;
+  if (!credential) return res.status(400).json({ error: "رمز Google مطلوب" });
+
+  try {
+    // فك شفرة الـ Credential القادم من جوجل للحصول على بيانات المستخدم
+    const payload = jwt.decode(credential);
+    if (!payload) return res.status(400).json({ error: "فشل التحقق من حساب جوجل" });
+
+    const { name, email } = payload;
+
+    let [users] = await db.query("SELECT * FROM users WHERE Email = ?", [email]);
+    let user;
+
+    if (users.length === 0) {
+      const dummySalt = crypto.randomBytes(16).toString("hex");
+      const dummyHash = crypto.randomBytes(64).toString("hex");
+      const [result] = await db.query(
+        "INSERT INTO users (Name, Email, Password_Hash, Salt) VALUES (?, ?, ?, ?)",
+        [name, email, dummyHash, dummySalt]
+      );
+      user = { User_ID: result.insertId, Name: name, Email: email };
+    } else {
+      user = users[0];
+    }
+
+    const token = jwt.sign({ id: user.User_ID, email: user.Email }, process.env.JWT_SECRET || "supersecretkey", { expiresIn: "24h" });
+    res.json({ success: true, token, user: { id: user.User_ID, name: user.Name, email: user.Email } });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "حدث خطأ أثناء تسجيل الدخول بجوجل" });
+  }
+});
+
+// ==================== مسارات إدارة المهارات والاختبارات المحدثة ====================
+
 app.post("/api/skills/add", authenticateToken, async (req, res) => {
-  const { skillName, type } = req.body; // type: 'HAS' or 'WANTS'
+  const { skillName, type } = req.body;
   const userId = req.user.id;
 
-  if (!skillName || skillName.trim() === "") {
-    return res.status(400).json({ error: "اسم المهارة مطلوب" });
-  }
+  if (!skillName || skillName.trim() === "") return res.status(400).json({ error: "اسم المهارة مطلوب" });
 
-  // تشغيل الفحص الذكي عبر الذكاء الاصطناعي
   const validation = await validateSkillWithAI(skillName);
-
   if (!validation.is_valid) {
-    return res.status(400).json({ 
-      error: `تم رفض المدخل: ${validation.rejection_reason || "يرجى إدخال مهارة حقيقية معترف بها."}` 
-    });
+    return res.status(400).json({ error: `تم الرفض: ${validation.rejection_reason}` });
   }
 
   const finalSkillName = validation.normalized_name;
   const skillCategory = validation.category;
 
   try {
-    // التحقق من وجود المهارة في الجدول العام أو إضافتها بتصنيفها الجديد
     let [skills] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [finalSkillName]);
     let skillId;
 
     if (skills.length === 0) {
-      const [insertResult] = await db.query(
-        "INSERT INTO skills (Skill_Name, Category) VALUES (?, ?)", 
-        [finalSkillName, skillCategory]
-      );
+      const [insertResult] = await db.query("INSERT INTO skills (Skill_Name, Category) VALUES (?, ?)", [finalSkillName, skillCategory]);
       skillId = insertResult.insertId;
     } else {
       skillId = skills[0].Skill_ID;
     }
 
-    // التحقق من عدم تكرار المهارة لنفس المستخدم
-    const [existingUserSkill] = await db.query(
-      "SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ? AND Type = ?",
-      [userId, skillId, type]
-    );
+    const [existing] = await db.query("SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ? AND Type = ?", [userId, skillId, type]);
+    if (existing.length > 0) return res.status(400).json({ error: "لقد أضفت هذه المهارة سابقاً" });
 
-    if (existingUserSkill.length > 0) {
-      return res.status(400).json({ error: "لقد قمت بإضافة هذه المهارة بالفعل سابقاً." });
-    }
-
-    // ربط المهارة بحساب المستخدم
-    await db.query(
-      "INSERT INTO user_skills (User_ID, Skill_ID, Type) VALUES (?, ?, ?)",
-      [userId, skillId, type]
-    );
-
-    res.json({ 
-      success: true, 
-      message: "تم التحقق من المهارة وإضافتها بنجاح", 
-      normalized_name: finalSkillName,
-      category: skillCategory
-    });
-
+    await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type) VALUES (?, ?, ?)", [userId, skillId, type]);
+    res.json({ success: true, message: "تم التحقق والإضافة بنجاح", normalized_name: finalSkillName, category: skillCategory });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "حدث خطأ داخلي في السيرفر أثناء معالجة المهارة" });
+    res.status(500).json({ error: "خطأ داخلي في الخادم" });
   }
 });
 
-// 2. مسار توليد اختبار مخصص ذو قيمة وعالي الجودة بناءً على تصنيف المهارة ومستواها
 app.get("/api/quiz/generate", authenticateToken, async (req, res) => {
-  const { skillId, level } = req.query; // level يمكن أن يكون: Beginner, Intermediate, Advanced
-
-  if (!skillId) {
-    return res.status(400).json({ error: "معرّف المهارة (skillId) مطلوب" });
-  }
+  const { skillId, level } = req.query;
+  if (!skillId) return res.status(400).json({ error: "معرّف المهارة مطلوب" });
 
   try {
-    // جلب اسم المهارة والتصنيف من قاعدة البيانات
     const [skillData] = await db.query("SELECT Skill_Name, Category FROM skills WHERE Skill_ID = ?", [skillId]);
-    
-    if (skillData.length === 0) {
-      return res.status(404).json({ error: "المهارة المطلوبة غير مسجلة في النظام" });
-    }
+    if (skillData.length === 0) return res.status(404).json({ error: "المهارة غير مسجلة" });
 
     const { Skill_Name, Category } = skillData[0];
-
-    // توليد الأسئلة الديناميكية بناءً على التصنيف والمستوى المعين
     const quizQuestions = await generateDynamicQuizWithAI(Skill_Name, Category, level || "Intermediate");
 
-    res.json({
-      skill_id: skillId,
-      skill_name: Skill_Name,
-      category: Category,
-      level: level || "Intermediate",
-      questions: quizQuestions
-    });
-
+    res.json({ skill_id: skillId, skill_name: Skill_Name, category: Category, level: level || "Intermediate", questions: quizQuestions });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: "فشل الخادم في بناء الاختبار الاحترافي" });
+    res.status(500).json({ error: "فشل بناء الاختبار" });
   }
 });
 
-// باقي مسارات الـ Analytics والمطابقة (Matching) الموجودة مسبقاً في مشروعك...
+// ==================== مسارات التحليلات (Analytics Dashboard) ====================
+
 app.get("/api/analytics/dashboard", authenticateToken, async (req, res) => {
-  // كود جلب تحليلات لوحة التحكم الخاص بك دون أي تعديل لضمان استقرار بقية النظام
-  res.json({ status: "success" });
+  const { type } = req.query;
+  const data = {};
+
+  try {
+    if (type === "all" || type === "pages") {
+      const [pages] = await db.query("SELECT * FROM page_views_summary ORDER BY view_count DESC");
+      data.pages = pages;
+    }
+    
+    if (type === "all" || type === "users") {
+      const [users] = await db.query(
+        `SELECT u.User_ID, u.Name, u.Email, COUNT(DISTINCT ae.session_id) as sessions, COUNT(ae.id) as total_events, MAX(ae.created_at) as last_activity
+         FROM users u LEFT JOIN analytics_events ae ON u.User_ID = ae.user_id
+         GROUP BY u.User_ID ORDER BY last_activity DESC`
+      );
+      data.users = users;
+    }
+    
+    if (type === "all" || type === "skills") {
+      const [skills] = await db.query(
+        `SELECT s.Skill_Name, COUNT(us.ID) as total_users, SUM(CASE WHEN us.Type = 'HAS' THEN 1 ELSE 0 END) as has_count, SUM(CASE WHEN us.Type = 'WANTS' THEN 1 ELSE 0 END) as wants_count
+         FROM skills s JOIN user_skills us ON s.Skill_ID = us.Skill_ID
+         GROUP BY s.Skill_ID ORDER BY total_users DESC`
+      );
+      data.skills = skills;
+    }
+
+    res.json(data);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "فشل جلب بيانات لوحة التحليلات" });
+  }
 });
 
+// تشغيل الخادم
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`SkillsBridge Server running on port ${PORT}`));
+app.listen(PORT, () => console.log(`SkillsBridge Server is fully running on port ${PORT}`));
