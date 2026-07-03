@@ -10,9 +10,9 @@ dotenv.config();
 
 const app = express();
 
-// إعداد مكتبة Groq الجديدة باستخدام الموديل المجاني الفائق السرعة Llama 3
+// إعداد مكتبة Groq باستخدام موديل لاما 3.1 الجديد والسريع جداً
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const AI_MODEL = "llama-3.1-8b-instant"; // موديل لاما 3 المجاني والسريع جداً والمستقر
+const AI_MODEL = "llama-3.1-8b-instant"; 
 
 // إعدادات الـ CORS المتوافقة مع الفرونت إند
 app.use(cors({
@@ -88,29 +88,42 @@ const extractJSON = (text) => {
   }
 };
 
-// ============ VALIDATE SKILL WITH GROQ ============
+// ============ VALIDATE SKILL WITH GROQ (فحص المهارات ومنع العبث) ============
 async function validateSkillWithAI(skillName) {
   try {
     const chatCompletion = await groq.chat.completions.create({
       messages: [
-        { role: "system", content: "You are a helpful assistant that validation skills. You must return ONLY a raw JSON object, no markdown, no code blocks." },
-        { role: "user", content: `Determine whether "${skillName}" is a real learnable skill.\nReturn JSON structure exactly:\n{\n  "is_valid": true,\n  "normalized_name": "${skillName}"\n}` }
+        { 
+          role: "system", 
+          content: "You are a strict validator. Determine if the input is a real professional, academic, technical, or practical learnable skill that people can be tested on. Common basic human functions like eating, sleeping, breathing, crying, or random nonsensical words MUST be marked as invalid." 
+        },
+        { 
+          role: "user", 
+          content: `Is "${skillName}" a real testable skill? 
+          Return ONLY this JSON structure:
+          {
+            "is_valid": false,
+            "normalized_name": ""
+          }
+          If it is valid, set "is_valid" to true and provide a cleaned title in "normalized_name". If it is a joke, basic human function, or non-testable activity, set "is_valid" to false.` 
+        }
       ],
       model: AI_MODEL,
       temperature: 0.1,
-      response_format: { type: "json_object" } // تفعيل ميزة إخراج JSON الإجبارية في Groq
+      response_format: { type: "json_object" }
     });
     
     const resText = chatCompletion.choices[0].message.content.trim();
     return extractJSON(resText) || { is_valid: true, normalized_name: skillName.trim() };
-  } catch {
+  } catch (error) {
+    console.error("Validation error, skipping:", error);
     return { is_valid: true, normalized_name: skillName.trim() };
   }
 }
 
 // ============ HEALTH & HOME ROUTES ============
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "7.0.0" });
+  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "9.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -201,6 +214,14 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
     
     const aiValidated = await validateSkillWithAI(skill_name);
+    
+    if (!aiValidated || aiValidated.is_valid === false) {
+      return res.status(400).json({ 
+        success: false, 
+        message: `"${skill_name}" is not recognized as a valid professional or testable skill. Please enter a real skill.` 
+      });
+    }
+
     const finalSkillName = aiValidated.normalized_name || skill_name.trim();
 
     let [skill] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [finalSkillName]);
@@ -212,7 +233,7 @@ app.post(["/api/user-skills", "/user-skills"], authenticateToken, async (req, re
       skillId = skill[0].Skill_ID;
     }
     const [result] = await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, ?, ?)", [req.userId, skillId, type || "HAS", skill_level || null]);
-    res.status(201).json({ success: true, message: "Skill added", id: result.insertId });
+    res.status(201).json({ success: true, message: "Skill added successfully", id: result.insertId });
   } catch (error) {
     res.status(500).json({ message: "Failed to add skill", error: error.message });
   }
@@ -227,38 +248,49 @@ app.delete(["/api/user-skills/:id", "/user-skills/:id"], authenticateToken, asyn
   }
 });
 
-// ============ QUIZ GENERATION WITH GROQ (سرعة فائقة ودايركت 100% بدون أي تعليق) ============
+// ============ QUIZ GENERATION WITH GROQ (3 MCQ + 1 Coding/Essay) ============
 app.post(["/api/assessment/questions", "/assessment/questions"], authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
     if (!skill_name) return res.status(400).json({ message: "Skill name required" });
 
-    console.log(`Generating fast Groq quiz for skill: ${skill_name}`);
+    console.log(`Generating mixed quiz using ${AI_MODEL} for skill: ${skill_name}`);
 
     const chatCompletion = await groq.chat.completions.create({
       messages: [
         { 
           role: "system", 
-          content: "You are a professional quiz generator. You must return ONLY a valid raw JSON object matching the requested schema. No markdown formatting, no text before or after the JSON." 
+          content: "You are a professional technical quiz generator. You must return ONLY a valid raw JSON object matching the requested schema. No markdown formatting, no text before or after the JSON." 
         },
         { 
           role: "user", 
-          content: `Generate a dynamic technical multiple-choice quiz with exactly 4 questions for the skill "${skill_name}".
+          content: `Generate a dynamic quiz for the skill "${skill_name}" containing exactly 4 questions:
+          - The first 3 questions MUST be multiple-choice ("type": "mcq").
+          - The 4th question MUST be a practical open-ended question ("type": "coding_essay"). If the skill is technical/programming, make it a coding challenge. If it is a soft skill or theoretical, make it a descriptive situational essay question.
+
           Return exact JSON structure:
           {
             "questions": [
               {
                 "type": "mcq",
-                "question": "Question text here?",
+                "question": "Question text?",
                 "options": ["A) Choice 1", "B) Choice 2", "C) Choice 3", "D) Choice 4"],
                 "correct_answer": "A",
                 "explanation": "Brief explanation",
                 "topic": "Subtopic",
                 "difficulty": "intermediate"
+              },
+              {
+                "type": "coding_essay",
+                "question": "Write a function that... / Explain how you would handle...",
+                "options": [],
+                "correct_answer": "Provide a sample ideal answer, key keywords, or solution code here",
+                "explanation": "What grading criteria should look for",
+                "topic": "Practical Application",
+                "difficulty": "advanced"
               }
             ]
-          }
-          Note: "correct_answer" must be exactly "A", "B", "C", or "D".`
+          }`
         }
       ],
       model: AI_MODEL,
@@ -423,6 +455,6 @@ app.post(["/api/analytics/track", "/analytics/track"], async (req, res) => {
 
 // تشغيل السيرفر
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 SkillsBridge is now FLYING HIGH on Groq Llama-3 Speed! Port: ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Server fully running with Groq Model: ${AI_MODEL} on port ${PORT}`));
 
 export default app;
