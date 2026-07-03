@@ -40,7 +40,8 @@ const Assessment = () => {
     setErrorMessage("");
     setEvaluationResult(null);
     try {
-      const response = await api.post("/assessment/questions", { skill_name: skillName });
+      // نمرر حقل timeout فارغ أو كبير جداً لتخطي الـ global timeout التابع لـ Axios إن وجد
+      const response = await api.post("/assessment/questions", { skill_name: skillName }, { timeout: 40000 });
       
       if (response.data.success && response.data.quiz?.questions) {
         setQuizQuestions(response.data.quiz.questions);
@@ -54,7 +55,9 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Quiz generation failed:", error);
-      if (error.response && error.response.data?.message) {
+      if (error.code === "ECONNABORTED" || error.message.includes("timeout")) {
+        setErrorMessage("The AI server is taking a bit longer to draft questions. Please try pressing Start again.");
+      } else if (error.response && error.response.data?.message) {
         setErrorMessage(error.response.data.message);
       } else {
         setErrorMessage("This skill cannot be tested. Please try a different professional skill.");
@@ -98,14 +101,14 @@ const Assessment = () => {
 
       const scorePercentage = mcqCount > 0 ? Math.round((correctCount / mcqCount) * 100) : 100;
 
-      // إرسال كامل الامتحان والأسئلة للـ Backend لتصحيح المقالي بالـ AI
+      // نرسل هنا الحقول كاملة (اسم المهارة، مصفوفة الأسئلة، إجابات المستخدم، تفاصيل النتائج)
       const response = await api.post("/assessment/evaluate-quiz", {
         skill_name: skillName,
         quiz_questions: quizQuestions,
         user_answers: userAnswers,
         frontend_score: scorePercentage,
         correct_count: correctCount
-      });
+      }, { timeout: 30000 });
 
       if (response.data.success) {
         setEvaluationResult(response.data.evaluation);
@@ -113,7 +116,11 @@ const Assessment = () => {
       }
     } catch (error) {
       console.error("Evaluation failed:", error);
-      setErrorMessage("Failed to submit and evaluate your quiz via AI.");
+      if (error.response && error.response.data?.message) {
+        setErrorMessage(error.response.data.message);
+      } else {
+        setErrorMessage("Failed to submit and evaluate your quiz via AI. Check server logs.");
+      }
     } finally {
       setLoading(false);
     }
@@ -209,7 +216,7 @@ const Assessment = () => {
             onClick={handleSubmitQuiz}
             disabled={loading}
           >
-            {loading ? "AI is Evaluation Your Code/Answers..." : "Submit Quiz"}
+            {loading ? "AI is Evaluating Your Code/Answers..." : "Submit Quiz"}
           </button>
         </div>
       )}
@@ -235,11 +242,11 @@ const Assessment = () => {
           </div>
 
           <div style={{ margin: "1.5rem 0", padding: "1rem", backgroundColor: "#f9f9f9", borderRadius: "0.5rem", borderLeft: "4px solid #0070f3", textAlign: "left", direction: "rtl" }}>
-            <h4 style={{ marginBottom: "0.5rem", color: "#333" }}>📝 تفاصيل التقييم:</h4>
-            <p style={{ fontSize: "0.95rem" }}>• مجموع الدرجة الكلي (مع المقالي): <strong>{evaluationResult.score}%</strong></p>
-            <p style={{ fontSize: "0.95rem" }}>• إجابات الاختياري (MCQ): <strong>{evaluationResult.mcq_points} صحيح</strong></p>
-            <p style={{ fontSize: "0.95rem" }}>• تقييم الـ AI للمقال/الكود: <strong>{evaluationResult.essay_score}</strong></p>
-            <p style={{ fontSize: "0.95rem", marginTop: "0.5rem", color: "#555", fontStyle: "italic" }}>• تقييم الـ AI الفوري: "{evaluationResult.feedback}"</p>
+            <h4 style={{ marginBottom: "0.5rem", color: "#333" }}>📝 تفاصيل التقييم الذكي:</h4>
+            <p style={{ fontSize: "0.95rem" }}>• النتيجة الإجمالية الموزونة: <strong>{evaluationResult.score}%</strong></p>
+            <p style={{ fontSize: "0.95rem" }}>• نقاط الأسئلة الموضوعية الاختيارية: <strong>{evaluationResult.mcq_points}</strong></p>
+            <p style={{ fontSize: "0.95rem" }}>• نسبة تقييم الـ AI للمقال/الكود: <strong>{evaluationResult.essay_score}</strong></p>
+            <p style={{ fontSize: "0.95rem", marginTop: "0.5rem", color: "#0070f3", fontStyle: "italic", fontWeight: "500" }}>• ملاحظة مصحح الـ AI: "{evaluationResult.feedback}"</p>
           </div>
 
           <button 

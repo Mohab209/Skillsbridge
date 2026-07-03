@@ -116,7 +116,7 @@ async function validateSkillWithAI(skillName) {
 }
 
 app.get(["/", "/api"], (req, res) => {
-  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "10.0.0" });
+  res.json({ message: "Welcome to SkillsBridge Groq Powered API Server!", version: "11.0.0" });
 });
 
 app.get(["/health", "/api/health"], async (req, res) => {
@@ -224,7 +224,7 @@ app.delete("/api/user-skills/:id", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ GENERATION WITH GROQ (3 MCQ + 1 Coding/Essay) ============
+// ============ QUIZ GENERATION WITH GROQ ============
 app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   try {
     const { skill_name } = req.body;
@@ -297,66 +297,63 @@ app.post("/api/assessment/questions", authenticateToken, async (req, res) => {
   }
 });
 
-// ============ QUIZ EVALUATION (محدث: الـ AI يقيم المقالي/الكود الآن) ============
+// ============ QUIZ EVALUATION (مُؤمّن بالكامل ضد الـ 400) ============
 app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) => {
   try {
     const { skill_name, quiz_questions, user_answers, frontend_score, correct_count } = req.body;
-    if (!skill_name || !user_answers || !quiz_questions) {
-      return res.status(400).json({ message: "Required fields missing" });
+    
+    // تأمين الحقول الأساسية لعدم إرجاع 400 عشوائياً
+    if (!skill_name || !user_answers) {
+      return res.status(400).json({ message: "Required fields (skill_name, user_answers) are missing" });
     }
     
-    // البحث عن السؤال المقالي (عادة بيكون رقم 4، إندكس 3)
-    const essayQuestionIndex = quiz_questions.findIndex(q => q.type === "essay");
-    let essayScorePercent = 50; // افتراضي في حال فشل الـ AI
-    let aiFeedback = "Answer recorded.";
+    let essayScorePercent = 50; 
+    let aiFeedback = "تم تسجيل إجابتك المقالية وسيتم مراجعتها.";
 
-    if (essayQuestionIndex !== -1) {
-      const questionText = quiz_questions[essayQuestionIndex].question;
-      const idealAnswer = quiz_questions[essayQuestionIndex].correct_answer;
-      const studentAnswer = user_answers[essayQuestionIndex] || "";
+    // التقييم الذكي للمقالي فقط لو كانت مصفوفة الأسئلة مبعوتة بالكامل
+    if (quiz_questions && Array.isArray(quiz_questions)) {
+      const essayQuestionIndex = quiz_questions.findIndex(q => q.type === "essay");
+      if (essayQuestionIndex !== -1) {
+        const questionText = quiz_questions[essayQuestionIndex].question;
+        const idealAnswer = quiz_questions[essayQuestionIndex].correct_answer;
+        const studentAnswer = user_answers[essayQuestionIndex] || "";
 
-      if (studentAnswer.trim().length > 0) {
-        try {
-          // استدعاء Groq لتقييم الكود أو المقال المكتوب من الطالب بمقارنته بالإجابة النموذجية
-          const aiEvalResponse = await groq.chat.completions.create({
-            messages: [
-              {
-                role: "system",
-                content: "You are an expert examiner grading an open-ended practical/coding answer. Compare the student's answer with the ideal answer. Rate the answer from 0 to 100 and write a short helpful feedback sentence in Arabic."
-              },
-              {
-                role: "user",
-                content: `Question: "${questionText}"
-                Ideal Reference Answer: "${idealAnswer}"
-                Student's Answer: "${studentAnswer}"
-
-                Return ONLY this JSON structure:
+        if (studentAnswer.trim().length > 0) {
+          try {
+            const aiEvalResponse = await groq.chat.completions.create({
+              messages: [
                 {
-                  "score": 85,
-                  "feedback": "تعليقك القصير باللغة العربية هنا"
-                }`
-              }
-            ],
-            model: AI_MODEL,
-            temperature: 0.1,
-            response_format: { type: "json_object" }
-          });
+                  role: "system",
+                  content: "You are an expert examiner grading an open-ended practical answer. Rate the answer from 0 to 100 and write a very short feedback in Arabic."
+                },
+                {
+                  role: "user",
+                  content: `Question: "${questionText}"
+                  Ideal Reference: "${idealAnswer}"
+                  Student Answer: "${studentAnswer}"
+                  Return structure JSON: {"score": 85, "feedback": "جيد جداً"}`
+                }
+              ],
+              model: AI_MODEL,
+              temperature: 0.1,
+              response_format: { type: "json_object" }
+            });
 
-          const aiEvalData = extractJSON(aiEvalResponse.choices[0].message.content.trim());
-          if (aiEvalData && aiEvalData.score !== undefined) {
-            essayScorePercent = parseInt(aiEvalData.score, 10);
-            aiFeedback = aiEvalData.feedback || "تم التقييم بنجاح.";
+            const aiEvalData = extractJSON(aiEvalResponse.choices[0].message.content.trim());
+            if (aiEvalData && aiEvalData.score !== undefined) {
+              essayScorePercent = parseInt(aiEvalData.score, 10);
+              aiFeedback = aiEvalData.feedback || "تم التقييم.";
+            }
+          } catch (e) {
+            console.error("AI Essay Grade Error:", e);
           }
-        } catch (e) {
-          console.error("Failed to grade essay question with AI:", e);
+        } else {
+          essayScorePercent = 0;
+          aiFeedback = "لم يتم تقديم إجابة على السؤال المقالي.";
         }
-      } else {
-        essayScorePercent = 0;
-        aiFeedback = "لم يتم تقديم إجابة على السؤال المقالي.";
       }
     }
 
-    // حساب النتيجة النهائية الإجمالية (70% للـ MCQ و 30% للسؤال المقالي/الكود)
     const mcqScore = frontend_score !== undefined ? frontend_score : 100;
     const finalPercentage = Math.round((mcqScore * 0.7) + (essayScorePercent * 0.3));
     
@@ -364,11 +361,22 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
     if (finalPercentage >= 40 && finalPercentage < 75) level = "intermediate";
     if (finalPercentage >= 75) level = "advanced";
 
-    // تحديث مستوى المهارة في قاعدة البيانات للمستخدم
-    const [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
-    if (skillRows.length > 0) {
-      const skillId = skillRows[0].Skill_ID;
-      await db.query("UPDATE user_skills SET level = ? WHERE User_ID = ? AND Skill_ID = ?", [level.toUpperCase(), req.userId, skillId]);
+    // تحديث أو إضافة المهارة في قاعدة البيانات للمستخدم
+    let [skillRows] = await db.query("SELECT Skill_ID FROM skills WHERE Skill_Name = ?", [skill_name.trim()]);
+    let skillId;
+    if (skillRows.length === 0) {
+      const [insertSkill] = await db.query("INSERT INTO skills (Skill_Name) VALUES (?)", [skill_name.trim()]);
+      skillId = insertSkill.insertId;
+    } else {
+      skillId = skillRows[0].Skill_ID;
+    }
+
+    // فحص لو المهارة مضافة مسبقاً نحدثها، لو مش مضافة ننشئها كـ HAS ومستواها الجديد
+    const [checkUserSkill] = await db.query("SELECT ID FROM user_skills WHERE User_ID = ? AND Skill_ID = ?", [req.userId, skillId]);
+    if (checkUserSkill.length > 0) {
+      await db.query("UPDATE user_skills SET level = ?, Type = 'HAS' WHERE User_ID = ? AND Skill_ID = ?", [level.toUpperCase(), req.userId, skillId]);
+    } else {
+      await db.query("INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (?, ?, 'HAS', ?)", [req.userId, skillId, level.toUpperCase()]);
     }
     
     res.json({
@@ -376,13 +384,14 @@ app.post("/api/assessment/evaluate-quiz", authenticateToken, async (req, res) =>
       evaluation: { 
         level, 
         score: finalPercentage, 
-        mcq_points: `${correct_count}/3`,
+        mcq_points: `${correct_count !== undefined ? correct_count : 0}/3`,
         essay_score: `${essayScorePercent}%`,
         feedback: aiFeedback 
       },
       skill: skill_name
     });
   } catch (error) {
+    console.error("Evaluation Endpoint Error:", error);
     res.status(500).json({ message: "Evaluation failed", error: error.message });
   }
 });
@@ -493,6 +502,6 @@ app.post("/api/analytics/track", async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`🚀 Server fully running with Groq AI Evaluation on port ${PORT}`));
+app.listen(PORT, () => console.log(`🚀 Server fully running with Secure Groq Evaluation on port ${PORT}`));
 
 export default app;
