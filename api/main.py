@@ -118,11 +118,11 @@ async def shutdown():
     await db.disconnect()
 
 # --- Routes ---
-@app.get("/api")
+@app.get("/")
 async def root():
     return {"message": "Welcome to SkillsBridge API (FastAPI)", "version": "0.1.0"}
 
-@app.post("/api/auth/register")
+@app.post("/auth/register")
 async def register(payload: RegisterPayload):
     # basic validations
     if not payload.email or not payload.password or not payload.name:
@@ -137,7 +137,7 @@ async def register(payload: RegisterPayload):
     token = create_token(result)
     return {"success": True, "token": token, "user": {"id": result, "email": payload.email, "name": payload.name}}
 
-@app.post("/api/auth/login")
+@app.post("/auth/login")
 async def login(payload: LoginPayload):
     q = "SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = :email"
     user = await db.fetch_one(q, values={"email": payload.email})
@@ -149,7 +149,7 @@ async def login(payload: LoginPayload):
     return {"success": True, "token": token, "user": {"id": user["User_ID"], "email": user["Email"], "name": user["Name"]}}
 
 
-@app.post("/api/auth/google")
+@app.post("/auth/google")
 async def google_auth(payload: dict):
     try:
         logger.info("Received /api/auth/google request: %s", payload)
@@ -170,14 +170,14 @@ async def google_auth(payload: dict):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/user-skills")
+@app.get("/user-skills")
 async def get_user_skills(user_id: int = Depends(get_current_user)):
     q = "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = :uid"
     rows = await db.fetch_all(q, values={"uid": user_id})
     skills = [dict(row) for row in rows]
     return {"success": True, "skills": skills}
 
-@app.post("/api/user-skills")
+@app.post("/user-skills")
 async def post_user_skill(payload: SkillPayload, user_id: int = Depends(get_current_user)):
     if not payload.skill_name:
         raise HTTPException(status_code=400, detail="Skill name required")
@@ -193,14 +193,14 @@ async def post_user_skill(payload: SkillPayload, user_id: int = Depends(get_curr
     await db.execute(insert_user_skill, values={"uid": user_id, "sid": skill_id, "type": (payload.type or "has").lower(), "lvl": (payload.skill_level or "beginner").lower()})
     return {"success": True, "message": "Skill added"}
 
-@app.delete("/api/user-skills/{skill_id}")
+@app.delete("/user-skills/{skill_id}")
 async def delete_user_skill(skill_id: int, user_id: int = Depends(get_current_user)):
     del_q = "DELETE FROM user_skills WHERE ID = :id AND User_ID = :uid"
     await db.execute(del_q, values={"id": skill_id, "uid": user_id})
     return {"success": True, "message": "Skill deleted"}
 
 # Simple quiz generator fallback (returns 4 MCQs)
-@app.post("/api/assessment/questions")
+@app.post("/assessment/questions")
 async def generate_quiz(req: QuizRequest, user_id: int = Depends(get_current_user)):
     skill = req.skill_name or "Skill"
     # If GROQ_API_KEY is configured use the Groq AI to generate strict JSON
@@ -252,7 +252,7 @@ async def generate_quiz(req: QuizRequest, user_id: int = Depends(get_current_use
         })
     return {"success": True, "quiz": {"questions": questions}, "validated_name": skill}
 
-@app.post("/api/assessment/evaluate-quiz")
+@app.post("/assessment/evaluate-quiz")
 async def evaluate_quiz(payload: EvaluatePayload, user_id: int = Depends(get_current_user)):
     percentage = payload.frontend_score or 0
     level = "beginner"
@@ -279,7 +279,7 @@ async def evaluate_quiz(payload: EvaluatePayload, user_id: int = Depends(get_cur
 
 
 # ============ MATCHING ============
-@app.get("/api/match")
+@app.get("/match")
 async def match_users(user_id: int = Depends(get_current_user)):
     try:
         my_has_q = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = :uid AND (us.Type = 'HAS' OR us.Type = 'has')"
@@ -340,7 +340,7 @@ async def match_users(user_id: int = Depends(get_current_user)):
 
 
 # ============ CHAT ============
-@app.get("/api/chat/conversations")
+@app.get("/chat/conversations")
 async def get_conversations(user_id: int = Depends(get_current_user)):
     try:
         q = (
@@ -358,7 +358,7 @@ async def get_conversations(user_id: int = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.get("/api/chat/messages/{conversation_id}")
+@app.get("/chat/messages/{conversation_id}")
 async def get_messages(conversation_id: int, user_id: int = Depends(get_current_user)):
     try:
         q = "SELECT * FROM messages WHERE Conversation_ID = :cid ORDER BY Created_At ASC"
@@ -381,7 +381,7 @@ async def get_messages(conversation_id: int, user_id: int = Depends(get_current_
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/chat/conversations")
+@app.post("/chat/conversations")
 async def create_conversation(payload: dict, user_id: int = Depends(get_current_user)):
     try:
         user2 = payload.get("userId2")
@@ -397,7 +397,7 @@ async def create_conversation(payload: dict, user_id: int = Depends(get_current_
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/api/chat/messages")
+@app.post("/chat/messages")
 async def post_message(payload: dict, user_id: int = Depends(get_current_user)):
     try:
         conversation_id = payload.get("conversationId")
