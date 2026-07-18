@@ -1,9 +1,8 @@
-from starlette.applications import Starlette
-from starlette.responses import JSONResponse
+from fastapi import FastAPI
 
-app = Starlette()
+app = FastAPI()
 
 
-@app.route('/')
-async def health(request):
-    return JSONResponse({"ok": True, "service": "skillsbridge", "env": "vercel"})
+@app.get("/")
+async def health():
+    return {"ok": True, "service": "skillsbridge", "env": "vercel"}
