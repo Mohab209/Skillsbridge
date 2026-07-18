@@ -5,6 +5,12 @@
   "functions": {
     "api/main.py": {
       "maxDuration": 60
+    },
+    "api/index.py": {
+      "maxDuration": 60
+    },
+    "api/[...slug].py": {
+      "maxDuration": 60
     }
   }
 }
