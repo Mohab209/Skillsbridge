@@ -22,7 +22,17 @@ DB_NAME = os.getenv("DB_NAME", "skillsbridge")
 
 DATABASE_URL = f"mysql+aiomysql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NAME}"
 
-db = Database(DATABASE_URL)
+# Initialize DB lazily and handle import/startup errors so Vercel function runtime doesn't fail on import
+db = None
+try:
+    from databases import Database as _Database
+    db = _Database(DATABASE_URL)
+except Exception as e:
+    # log to stdout; Vercel will capture these logs
+    logging.basicConfig(level=logging.INFO)
+    logger = logging.getLogger("skillsbridge")
+    logger.error("Database initialization failed at import: %s", e)
+
 app = FastAPI(title="SkillsBridge API (FastAPI)")
 
 # basic logging for runtime debugging
@@ -111,19 +121,33 @@ class EvaluatePayload(BaseModel):
 # --- App events ---
 @app.on_event("startup")
 async def startup():
-    await db.connect()
+    if db:
+        try:
+            await db.connect()
+        except Exception as e:
+            logger.error("DB connect failed during startup: %s", e)
 
 @app.on_event("shutdown")
 async def shutdown():
-    await db.disconnect()
+    if db:
+        try:
+            await db.disconnect()
+        except Exception as e:
+            logger.error("DB disconnect failed during shutdown: %s", e)
 
 # --- Routes ---
+
+def require_db():
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
 @app.get("/")
 async def root():
     return {"message": "Welcome to SkillsBridge API (FastAPI)", "version": "0.1.0"}
 
 @app.post("/auth/register")
 async def register(payload: RegisterPayload):
+    require_db()
     # basic validations
     if not payload.email or not payload.password or not payload.name:
         raise HTTPException(status_code=400, detail="All fields are required")
@@ -139,6 +163,7 @@ async def register(payload: RegisterPayload):
 
 @app.post("/auth/login")
 async def login(payload: LoginPayload):
+    require_db()
     q = "SELECT User_ID, Email, Password_Hash, Name FROM users WHERE Email = :email"
     user = await db.fetch_one(q, values={"email": payload.email})
     if not user:
@@ -151,6 +176,7 @@ async def login(payload: LoginPayload):
 
 @app.post("/auth/google")
 async def google_auth(payload: dict):
+    require_db()
     try:
         logger.info("Received /api/auth/google request: %s", payload)
         email = payload.get("email")
@@ -172,6 +198,7 @@ async def google_auth(payload: dict):
 
 @app.get("/user-skills")
 async def get_user_skills(user_id: int = Depends(get_current_user)):
+    require_db()
     q = "SELECT us.ID as id, s.Skill_Name as skill_name, us.level as skill_level, us.Type as type FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = :uid"
     rows = await db.fetch_all(q, values={"uid": user_id})
     skills = [dict(row) for row in rows]
@@ -179,6 +206,7 @@ async def get_user_skills(user_id: int = Depends(get_current_user)):
 
 @app.post("/user-skills")
 async def post_user_skill(payload: SkillPayload, user_id: int = Depends(get_current_user)):
+    require_db()
     if not payload.skill_name:
         raise HTTPException(status_code=400, detail="Skill name required")
     name = payload.skill_name.strip()
@@ -195,6 +223,7 @@ async def post_user_skill(payload: SkillPayload, user_id: int = Depends(get_curr
 
 @app.delete("/user-skills/{skill_id}")
 async def delete_user_skill(skill_id: int, user_id: int = Depends(get_current_user)):
+    require_db()
     del_q = "DELETE FROM user_skills WHERE ID = :id AND User_ID = :uid"
     await db.execute(del_q, values={"id": skill_id, "uid": user_id})
     return {"success": True, "message": "Skill deleted"}
@@ -202,6 +231,7 @@ async def delete_user_skill(skill_id: int, user_id: int = Depends(get_current_us
 # Simple quiz generator fallback (returns 4 MCQs)
 @app.post("/assessment/questions")
 async def generate_quiz(req: QuizRequest, user_id: int = Depends(get_current_user)):
+    # quiz generator does not require DB; keep safe if AI lib missing
     skill = req.skill_name or "Skill"
     # If GROQ_API_KEY is configured use the Groq AI to generate strict JSON
     groq_key = os.getenv("GROQ_API_KEY")
@@ -254,6 +284,7 @@ async def generate_quiz(req: QuizRequest, user_id: int = Depends(get_current_use
 
 @app.post("/assessment/evaluate-quiz")
 async def evaluate_quiz(payload: EvaluatePayload, user_id: int = Depends(get_current_user)):
+    require_db()
     percentage = payload.frontend_score or 0
     level = "beginner"
     if percentage >= 75:
@@ -272,7 +303,7 @@ async def evaluate_quiz(payload: EvaluatePayload, user_id: int = Depends(get_cur
     check_q = "SELECT ID FROM user_skills WHERE User_ID = :uid AND Skill_ID = :sid"
     exists = await db.fetch_one(check_q, values={"uid": user_id, "sid": skill_id})
     if exists:
-        await db.execute("UPDATE user_skills SET level = :lvl, Type = 'has' WHERE User_ID = :uid AND Skill_ID = :sid", values={"lvl": level, "uid": user_id, "sid": skill_id})
+        await db.execute("UPDATE user_skills SET level = :lvl, Type = 'has' WHERE USER_ID = :uid AND Skill_ID = :sid", values={"lvl": level, "uid": user_id, "sid": skill_id})
     else:
         await db.execute("INSERT INTO user_skills (User_ID, Skill_ID, Type, level) VALUES (:uid, :sid, 'has', :lvl)", values={"uid": user_id, "sid": skill_id, "lvl": level})
     return {"success": True, "evaluation": {"level": level, "score": percentage, "points": f"{payload.correct_count}/{payload.total_questions}", "feedback": "Updated via FastAPI"}, "skill": name}
@@ -281,6 +312,7 @@ async def evaluate_quiz(payload: EvaluatePayload, user_id: int = Depends(get_cur
 # ============ MATCHING ============
 @app.get("/match")
 async def match_users(user_id: int = Depends(get_current_user)):
+    require_db()
     try:
         my_has_q = "SELECT s.Skill_Name, us.level FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = :uid AND (us.Type = 'HAS' OR us.Type = 'has')"
         my_wants_q = "SELECT s.Skill_Name FROM user_skills us JOIN skills s ON us.Skill_ID = s.Skill_ID WHERE us.User_ID = :uid AND (us.Type = 'WANTS' OR us.Type = 'wants')"
