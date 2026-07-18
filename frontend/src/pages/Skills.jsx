@@ -290,22 +290,24 @@ const Skills = () => {
   };
 
   const getTypeBadge = (type) => {
-    if (type === "HAS") {
+    const normalized = String(type || "").toUpperCase();
+    if (normalized === "HAS") {
       return <span className="badge badge-success">{t("iHave")}</span>;
     }
     return <span className="badge badge-warning">{t("iWant")}</span>;
   };
 
-  const getLevelBadge = (level) => {
-    if (!level) return null;
+  const getLevelBadge = (level, type) => {
+    const normalizedType = String(type || "").toUpperCase();
+    if (normalizedType !== "HAS" || !level) return null;
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
       advanced: "success",
       expert: "danger"
     };
-    const color = levelMap[level.toLowerCase()] || "secondary";
-    return <span className={"badge badge-" + color}>{t(level.toLowerCase())}</span>;
+    const color = levelMap[String(level || "").toLowerCase()] || "secondary";
+    return <span className={"badge badge-" + color}>{t(String(level || "").toLowerCase())}</span>;
   };
 
   const getLevelColor = (level) => {
@@ -393,7 +395,7 @@ const Skills = () => {
             </div>
 
             <div style={{ marginBottom: "1rem", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-              {getLevelBadge(skill.skill_level)}
+              {(skill.type && String(skill.type).toUpperCase() === "HAS") && getLevelBadge(skill.skill_level, skill.type)}
             </div>
 
             <button

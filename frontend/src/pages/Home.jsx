@@ -68,26 +68,26 @@ const Home = () => {
   };
 
   const getTypeBadge = (type) => {
-    if (type === "HAS") {
+    const normalized = String(type || "").toUpperCase();
+    if (normalized === "HAS") {
       return <span className="badge badge-success">{t("iHave")}</span>;
     }
     return <span className="badge badge-warning">{t("iWant")}</span>;
   };
 
   const getLevelBadge = (level, type) => {
-    // Don't show level for WANTS skills
-    if (type === "WANTS" || !level) {
+    const normalizedType = String(type || "").toUpperCase();
+    if (normalizedType !== "HAS" || !level) {
       return null;
     }
-    
     const levelMap = {
       beginner: "primary",
       intermediate: "warning",
       advanced: "success",
       expert: "danger"
     };
-    const color = levelMap[level.toLowerCase()] || "secondary";
-    return <span className={"badge badge-" + color}>{t(level.toLowerCase())}</span>;
+    const color = levelMap[String(level || "").toLowerCase()] || "secondary";
+    return <span className={"badge badge-" + color}>{t(String(level || "").toLowerCase())}</span>;
   };
 
   // Landing Page (غير مسجل دخول)

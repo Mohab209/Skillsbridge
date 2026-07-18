@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
 import api from "../api/api.js";
+import { useAuth } from "../context/AuthContext.jsx";
 
 const Chat = () => {
   const [conversations, setConversations] = useState([]);
@@ -7,16 +9,39 @@ const Chat = () => {
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState("");
 
+  const params = useParams();
+
   useEffect(() => { fetchConversations(); }, []);
-  useEffect(() => { if (selectedUser) fetchMessages(selectedUser.id); }, [selectedUser]);
+  useEffect(() => {
+    if (params.id) {
+      // load conversation by id
+      (async () => {
+        try {
+          const convs = await api.get("/chat/conversations");
+          const list = convs.data.conversations || [];
+          const found = list.find(c => String(c.id) === String(params.id));
+          if (found) {
+            setSelectedUser({ id: found.other_user_id, name: found.name, conversationId: found.id });
+            fetchMessages(found.id);
+          } else {
+            // fallback: try fetch messages directly
+            setSelectedUser({ id: null, name: "Conversation", conversationId: params.id });
+            fetchMessages(params.id);
+          }
+        } catch (e) { console.error(e); }
+      })();
+    } else if (selectedUser) {
+      fetchMessages(selectedUser.conversationId);
+    }
+  }, [params.id, selectedUser]);
 
   const fetchConversations = async () => {
     try { const response = await api.get("/chat/conversations"); setConversations(response.data.conversations || []); }
     catch (error) { console.error("Failed to fetch conversations:", error); }
   };
 
-  const fetchMessages = async (userId) => {
-    try { const response = await api.get('/chat/messages/' + userId); setMessages(response.data.messages || []); }
+  const fetchMessages = async (conversationId) => {
+    try { const response = await api.get('/chat/messages/' + conversationId); setMessages(response.data.messages || []); }
     catch (error) { console.error("Failed to fetch messages:", error); }
   };
 
@@ -24,9 +49,11 @@ const Chat = () => {
     e.preventDefault();
     if (!newMessage.trim()) return;
     try {
-      await api.post("/chat/messages", { receiverId: selectedUser.id, message: newMessage });
+      const payload = selectedUser?.conversationId ? { conversationId: selectedUser.conversationId, message: newMessage } : { receiverId: selectedUser.id, message: newMessage };
+      const res = await api.post("/chat/messages", payload);
       setNewMessage("");
-      fetchMessages(selectedUser.id);
+      const convId = res.data.conversationId || selectedUser?.conversationId;
+      if (convId) fetchMessages(convId);
     } catch (error) { console.error("Failed to send message:", error); }
   };
 
@@ -38,7 +65,7 @@ const Chat = () => {
           <h2 style={{ fontSize: "1.25rem", marginBottom: "1rem" }}>Conversations</h2>
           {conversations.length === 0 ? <p style={{ color: "var(--text-secondary)" }}>No conversations yet</p> : (
             conversations.map((conv, index) => (
-              <div key={index} onClick={() => setSelectedUser({ id: conv.other_user_id, name: conv.name })} style={{ padding: "1rem", borderBottom: "1px solid var(--border-color)", cursor: "pointer", backgroundColor: selectedUser?.id === conv.other_user_id ? "var(--bg-secondary)" : "transparent", borderRadius: "0.5rem", marginBottom: "0.5rem" }}>
+              <div key={index} onClick={() => setSelectedUser({ id: conv.other_user_id, name: conv.name, conversationId: conv.id })} style={{ padding: "1rem", borderBottom: "1px solid var(--border-color)", cursor: "pointer", backgroundColor: selectedUser?.conversationId === conv.id ? "var(--bg-secondary)" : "transparent", borderRadius: "0.5rem", marginBottom: "0.5rem" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
                   <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: "var(--primary-color)", display: "flex", alignItems: "center", justifyContent: "center", color: "white", fontWeight: "bold" }}>{conv.name?.charAt(0).toUpperCase()}</div>
                   <div style={{ flex: 1 }}>
@@ -57,14 +84,17 @@ const Chat = () => {
             <>
               <div style={{ padding: "1rem", borderBottom: "1px solid var(--border-color)" }}><h2 style={{ fontSize: "1.25rem" }}>{selectedUser.name}</h2></div>
               <div style={{ flex: 1, overflow: "auto", padding: "1rem" }}>
-                {messages.map((msg) => (
-                  <div key={msg.id} style={{ marginBottom: "1rem", display: "flex", justifyContent: msg.sender_id === selectedUser.id ? "flex-start" : "flex-end" }}>
-                    <div style={{ maxWidth: "70%", padding: "0.75rem 1rem", borderRadius: "1rem", backgroundColor: msg.sender_id === selectedUser.id ? "var(--bg-secondary)" : "var(--primary-color)", color: msg.sender_id === selectedUser.id ? "var(--text-primary)" : "white" }}>
-                      <p>{msg.message}</p>
-                      <p style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: "0.25rem" }}>{new Date(msg.created_at).toLocaleTimeString()}</p>
+                {messages.map((msg) => {
+                  const isMine = String(msg.sender_id) === String(user?.id);
+                  return (
+                    <div key={msg.id} style={{ marginBottom: "1rem", display: "flex", justifyContent: isMine ? "flex-end" : "flex-start" }}>
+                      <div style={{ maxWidth: "70%", padding: "0.75rem 1rem", borderRadius: "1rem", backgroundColor: isMine ? "var(--primary-color)" : "var(--bg-secondary)", color: isMine ? "white" : "var(--text-primary)" }}>
+                        <p>{msg.message}</p>
+                        <p style={{ fontSize: "0.75rem", opacity: 0.7, marginTop: "0.25rem" }}>{new Date(msg.created_at).toLocaleTimeString()}</p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <form onSubmit={handleSendMessage} style={{ padding: "1rem", borderTop: "1px solid var(--border-color)", display: "flex", gap: "0.5rem" }}>
                 <input type="text" className="input" value={newMessage} onChange={(e) => setNewMessage(e.target.value)} placeholder="Type a message..." style={{ flex: 1 }} />
