@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+databases[aiomysql]
+aiomysql
+PyJWT
+python-dotenv
+pydantic
+groq
+requests
+gunicorn
