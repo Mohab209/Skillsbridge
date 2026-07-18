@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Depends, Header
+import logging
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import os
@@ -23,6 +24,10 @@ DATABASE_URL = f"mysql+aiomysql://{DB_USER}:{DB_PASS}@{DB_HOST}:{DB_PORT}/{DB_NA
 
 db = Database(DATABASE_URL)
 app = FastAPI(title="SkillsBridge API (FastAPI)")
+
+# basic logging for runtime debugging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("skillsbridge")
 
 # CORS
 allowed = os.getenv("ALLOWED_ORIGINS")
@@ -147,6 +152,7 @@ async def login(payload: LoginPayload):
 @app.post("/api/auth/google")
 async def google_auth(payload: dict):
     try:
+        logger.info("Received /api/auth/google request: %s", payload)
         email = payload.get("email")
         name = payload.get("name")
         picture = payload.get("picture")
