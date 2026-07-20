@@ -118,10 +118,14 @@ const Skills = () => {
     }
   };
 
-  const handleAddSkill = (e) => {
+  const handleAddSkill = async (e) => {
     e.preventDefault();
     if (formData.type === "WANTS") {
-      addSkillToDatabase(null);
+      try {
+        await addSkillToDatabase(null);
+      } catch (error) {
+        alert(error.response?.data?.detail || (isAr ? "فشل إضافة المهارة" : "Failed to add skill"));
+      }
     } else {
       startQuiz();
     }
@@ -153,7 +157,7 @@ const Skills = () => {
       setPasteCount(0);
     } catch (error) {
       console.error("Failed to generate quiz:", error);
-      alert(isAr ? "فشل توليد الاختبار" : "Failed to generate quiz");
+      alert(error.response?.data?.detail || (isAr ? "فشل توليد الاختبار" : "Failed to generate quiz"));
     } finally {
       setLoading(false);
     }
@@ -380,7 +384,7 @@ const Skills = () => {
             )}
 
             <button type="submit" className="btn btn-primary">
-              {isAr ? "بدء الاختبار" : "Start Quiz"}
+              {formData.type === "WANTS" ? t("addSkill") : (isAr ? "بدء الاختبار" : "Start Quiz")}
             </button>
           </form>
         </div>

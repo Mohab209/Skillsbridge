@@ -28,14 +28,24 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     console.error("API Response Error:", error.response?.status, error.response?.data);
-    
+
     if (error.response?.status === 401) {
       // Token expired or invalid
       localStorage.removeItem("token");
       localStorage.removeItem("user");
       window.location.href = "/login";
     }
-    
+
+    if (error.response?.status === 403) {
+      const detail = error.response?.data?.detail || "";
+      if (typeof detail === "string" && detail.startsWith("banned_")) {
+        sessionStorage.setItem("banReason", detail);
+        if (window.location.pathname !== "/banned") {
+          window.location.href = "/banned";
+        }
+      }
+    }
+
     return Promise.reject(error);
   }
 );

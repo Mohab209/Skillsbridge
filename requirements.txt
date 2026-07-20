@@ -5,6 +5,9 @@ aiomysql
 PyJWT
 python-dotenv
 pydantic
-groq
+groq>=0.31.0
 requests
 gunicorn
+huggingface_hub
+numpy
+pywebpush

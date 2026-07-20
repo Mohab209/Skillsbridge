@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import api from "../api/api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useLanguage } from "../context/LanguageContext.jsx";
+import NotificationToggle from "../components/NotificationToggle.jsx";
 
 const Home = () => {
   const { user } = useAuth();
@@ -151,21 +152,6 @@ const Home = () => {
             </div>
           </div>
         </div>
-
-        <div className="stats-section">
-          <div className="stat-item animate-on-scroll">
-            <div className="stat-number">100+</div>
-            <div className="stat-label">{language === "ar" ? "مهارة متاحة" : "Available Skills"}</div>
-          </div>
-          <div className="stat-item animate-on-scroll delay-1">
-            <div className="stat-number">50+</div>
-            <div className="stat-label">{language === "ar" ? "مستخدم نشط" : "Active Users"}</div>
-          </div>
-          <div className="stat-item animate-on-scroll delay-2">
-            <div className="stat-number">∞</div>
-            <div className="stat-label">{language === "ar" ? "فرص تعلم" : "Learning Opportunities"}</div>
-          </div>
-        </div>
       </div>
     );
   }
@@ -203,6 +189,9 @@ const Home = () => {
         <p className="dashboard-subtitle">
           {language === "ar" ? "إليك ملخص نشاطك اليوم" : "Here's your activity summary today"}
         </p>
+        <div style={{ marginTop: "1rem" }}>
+          <NotificationToggle />
+        </div>
       </div>
 
       <div className="stats-cards-grid">

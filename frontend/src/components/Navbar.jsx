@@ -23,9 +23,10 @@ const Navbar = () => {
               <Link to="/skills" className={isActive("/skills")}>{t("skills")}</Link>
               <Link to="/matches" className={isActive("/matches")}>{t("matches")}</Link>
               <Link to="/chat" className={isActive("/chat")}>{t("chat")}</Link>
+              <Link to="/meetings" className={isActive("/meetings")}>{language === "ar" ? "الاجتماعات" : "Meetings"}</Link>
               
               <button onClick={toggleTheme} className="theme-toggle" title="Toggle Theme">
-                {theme === "light" ? "" : "☀️"}
+                {theme === "light" ? "🌙" : "☀️"}
               </button>
               
               <button onClick={toggleLanguage} className="lang-toggle" title="Toggle Language">

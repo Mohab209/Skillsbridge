@@ -25,7 +25,7 @@ const Signup = () => {
       navigate("/");
     } catch (err) {
       console.error("Signup error:", err);
-      setError(err.response?.data?.message || (isAr ? "فشل إنشاء الحساب" : "Signup failed"));
+      setError(err.response?.data?.detail || (isAr ? "فشل إنشاء الحساب" : "Signup failed"));
     } finally {
       setLoading(false);
     }
@@ -40,7 +40,7 @@ const Signup = () => {
       navigate("/");
     } catch (err) {
       console.error("Google signup error:", err);
-      setError(err.response?.data?.message || (isAr ? "فشل التسجيل بـ Google" : "Google signup failed"));
+      setError(err.response?.data?.detail || (isAr ? "فشل التسجيل بـ Google" : "Google signup failed"));
     } finally {
       setLoading(false);
     }

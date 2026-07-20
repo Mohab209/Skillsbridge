@@ -24,7 +24,7 @@ const Login = () => {
       navigate("/");
     } catch (err) {
       console.error("Login error:", err);
-      setError(err.response?.data?.message || (isAr ? "فشل تسجيل الدخول" : "Login failed"));
+      setError(err.response?.data?.detail || (isAr ? "فشل تسجيل الدخول" : "Login failed"));
     } finally {
       setLoading(false);
     }
@@ -39,7 +39,7 @@ const Login = () => {
       navigate("/");
     } catch (err) {
       console.error("Google login error:", err);
-      setError(err.response?.data?.message || (isAr ? "فشل تسجيل الدخول بـ Google" : "Google login failed"));
+      setError(err.response?.data?.detail || (isAr ? "فشل تسجيل الدخول بـ Google" : "Google login failed"));
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, Link } from "react-router-dom";
 import api from "../api/api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 
@@ -8,6 +8,7 @@ const Chat = () => {
   const [selectedUser, setSelectedUser] = useState(null);
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState("");
+  const { user } = useAuth();
 
   const params = useParams();
 
@@ -33,7 +34,10 @@ const Chat = () => {
     } else if (selectedUser) {
       fetchMessages(selectedUser.conversationId);
     }
-  }, [params.id, selectedUser]);
+    // Depend on the conversation id, not the whole selectedUser object -
+    // selectedUser is a new object every time it's set, so depending on it
+    // directly would re-trigger this effect (and re-fetch) on every update.
+  }, [params.id, selectedUser?.conversationId]);
 
   const fetchConversations = async () => {
     try { const response = await api.get("/chat/conversations"); setConversations(response.data.conversations || []); }
@@ -82,7 +86,14 @@ const Chat = () => {
             <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-secondary)" }}>Select a conversation to start chatting</div>
           ) : (
             <>
-              <div style={{ padding: "1rem", borderBottom: "1px solid var(--border-color)" }}><h2 style={{ fontSize: "1.25rem" }}>{selectedUser.name}</h2></div>
+              <div style={{ padding: "1rem", borderBottom: "1px solid var(--border-color)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <h2 style={{ fontSize: "1.25rem" }}>{selectedUser.name}</h2>
+                {selectedUser.id && (
+                  <Link to={`/meetings?with=${selectedUser.id}`} className="btn btn-secondary" style={{ padding: "0.4rem 0.8rem", fontSize: "0.875rem" }}>
+                    📅 Schedule Meeting
+                  </Link>
+                )}
+              </div>
               <div style={{ flex: 1, overflow: "auto", padding: "1rem" }}>
                 {messages.map((msg) => {
                   const isMine = String(msg.sender_id) === String(user?.id);
