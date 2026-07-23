@@ -17,7 +17,10 @@ const Meetings = () => {
   const [formError, setFormError] = useState("");
   const [activeRoom, setActiveRoom] = useState(null); // { id, room_name, other_name }
 
-  useEffect(() => { fetchMeetings(); fetchConversations(); }, []);
+  useEffect(() => {
+    fetchMeetings();
+    fetchConversations();
+  }, []);
 
   const fetchConversations = async () => {
     try {
@@ -40,23 +43,26 @@ const Meetings = () => {
     }
   };
 
-  const handleSchedule = async (e) => {
+  const handleCreateMeeting = async (e) => {
     e.preventDefault();
     setFormError("");
-    if (!otherUserId || !scheduledTime) return;
+    if (!otherUserId || !scheduledTime) {
+      setFormError(isAr ? "برجاء اختيار المستخدم وتحديد الوقت" : "Please select a user and time");
+      return;
+    }
+
     try {
       setSubmitting(true);
-      // The datetime-local input gives local wall-clock time with no
-      // timezone marker. `new Date(...)` parses that as the browser's own
-      // local time, and toISOString() converts it to a proper UTC instant -
-      // so someone in Cairo scheduling "6pm" and someone in London viewing
-      // it both see the correct moment, each in their own local time.
-      const utcIso = new Date(scheduledTime).toISOString();
-      await api.post("/meetings", { other_user_id: Number(otherUserId), scheduled_time: utcIso });
+      const isoTime = new Date(scheduledTime).toISOString();
+      await api.post("/meetings", {
+        other_user_id: parseInt(otherUserId, 10),
+        scheduled_time: isoTime,
+      });
       setScheduledTime("");
-      await fetchMeetings();
+      fetchMeetings();
     } catch (err) {
-      setFormError(err.response?.data?.detail || (isAr ? "فشل تحديد الميعاد" : "Failed to schedule meeting"));
+      const msg = err.response?.data?.detail || (isAr ? "فشل إنشاء الاجتماع" : "Failed to create meeting");
+      setFormError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -65,86 +71,179 @@ const Meetings = () => {
   const handleJoin = async (meeting) => {
     try {
       const res = await api.post(`/meetings/${meeting.id}/join`);
-      setActiveRoom({ id: meeting.id, room_name: res.data.room_name, other_name: meeting.other_name });
+      setActiveRoom({
+        id: meeting.id,
+        room_name: res.data.room_name,
+        other_name: meeting.other_name,
+      });
+      fetchMeetings();
     } catch (err) {
       const detail = err.response?.data?.detail || "";
-      if (typeof detail === "string" && detail.startsWith("too_early:")) {
-        const when = new Date(detail.replace("too_early:", "")).toLocaleString(isAr ? "ar-EG" : "en-US");
-        alert(isAr ? `لسه بدري - الانضمام هيتفتح قريب من الميعاد (${when})` : `Too early - joining opens closer to the scheduled time (${when})`);
+      if (detail.startsWith("too_early:")) {
+        const timeStr = detail.split("too_early:")[1];
+        const dateObj = new Date(timeStr);
+        alert(
+          isAr
+            ? `الموعد لم يحن بعد! يمكنك الانضمام قبل الموعد بـ 10 دقائق (${dateObj.toLocaleTimeString(
+                "ar-EG"
+              )})`
+            : `Too early! You can join 10 minutes before the scheduled time (${dateObj.toLocaleTimeString(
+                "en-US"
+              )})`
+        );
+      } else if (detail === "meeting_expired") {
+        alert(isAr ? "انتهت مدة هذا الاجتماع" : "This meeting has expired");
+        fetchMeetings();
       } else {
-        alert(detail || (isAr ? "تعذر الانضمام للاجتماع" : "Could not join the meeting"));
+        alert(isAr ? "فشل الانضمام للاجتماع" : "Failed to join meeting");
       }
     }
   };
 
+  const handleEndMeeting = async (meetingId) => {
+    if (!window.confirm(isAr ? "هل أنت تأكد من إنهاء اللقاء رسمياً؟" : "Are you sure you want to end this meeting?")) {
+      return;
+    }
+    try {
+      await api.post(`/meetings/${meetingId}/end`);
+      if (activeRoom && activeRoom.id === meetingId) {
+        setActiveRoom(null);
+      }
+      fetchMeetings();
+    } catch (err) {
+      alert(isAr ? "فشل إنهاء الاجتماع" : "Failed to end meeting");
+    }
+  };
+
   const handleCancel = async (meetingId) => {
-    if (!window.confirm(isAr ? "تأكيد إلغاء الاجتماع؟" : "Cancel this meeting?")) return;
+    if (!window.confirm(isAr ? "هل أنت تأكد من إلغاء الموعد؟" : "Are you sure you want to cancel?")) {
+      return;
+    }
     try {
       await api.post(`/meetings/${meetingId}/cancel`);
-      await fetchMeetings();
+      fetchMeetings();
     } catch (err) {
-      alert(err.response?.data?.detail || (isAr ? "تعذر إلغاء الاجتماع" : "Could not cancel the meeting"));
+      alert(isAr ? "فشل إلغاء الاجتماع" : "Failed to cancel meeting");
     }
   };
 
   const statusBadge = (status) => {
-    const map = {
-      scheduled: { bg: "var(--primary-color)", label: isAr ? "مجدول" : "Scheduled" },
-      completed: { bg: "var(--success-color, #16a34a)", label: isAr ? "تم" : "Completed" },
-      missed: { bg: "var(--danger-color, #dc2626)", label: isAr ? "لم يحضر" : "Missed" },
-      cancelled: { bg: "var(--text-secondary)", label: isAr ? "ملغي" : "Cancelled" },
+    const styles = {
+      scheduled: { bg: "#e0f2fe", color: "#0369a1", text: isAr ? "مجدول" : "Scheduled" },
+      completed: { bg: "#dcfce7", color: "#15803d", text: isAr ? "مكتمل" : "Completed" },
+      missed: { bg: "#fee2e2", color: "#b91c1c", text: isAr ? "لم يحضر" : "Missed" },
+      cancelled: { bg: "#f3f4f6", color: "#4b5563", text: isAr ? "ملغى" : "Cancelled" },
     };
-    const s = map[status] || map.scheduled;
+    const s = styles[status] || styles.scheduled;
     return (
-      <span style={{ backgroundColor: s.bg, color: "white", padding: "0.2rem 0.6rem", borderRadius: "1rem", fontSize: "0.75rem" }}>
-        {s.label}
+      <span
+        style={{
+          backgroundColor: s.bg,
+          color: s.color,
+          padding: "0.25rem 0.6rem",
+          borderRadius: "9999px",
+          fontSize: "0.8rem",
+          fontWeight: 600,
+        }}
+      >
+        {s.text}
       </span>
     );
   };
 
-  // In-call view: full Jitsi embed, no signup/API key needed.
-  if (activeRoom) {
-    return (
-      <div className="container" style={{ padding: "1rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
-          <h2 style={{ fontSize: "1.25rem" }}>
-            {isAr ? `اجتماع مع ${activeRoom.other_name}` : `Meeting with ${activeRoom.other_name}`}
-          </h2>
-          <button className="btn btn-secondary" onClick={() => { setActiveRoom(null); fetchMeetings(); }}>
-            {isAr ? "إنهاء والعودة" : "Leave & go back"}
-          </button>
-        </div>
-        <iframe
-          title="meeting"
-          src={`https://meet.jit.si/${activeRoom.room_name}#config.prejoinPageEnabled=true`}
-          allow="camera; microphone; fullscreen; display-capture; autoplay"
-          style={{ width: "100%", height: "75vh", border: 0, borderRadius: "0.75rem" }}
-        />
-      </div>
-    );
-  }
-
   return (
-    <div className="container" style={{ padding: "2rem 1rem" }}>
-      <h1 style={{ fontSize: "2rem", marginBottom: "1.5rem" }}>{isAr ? "الاجتماعات" : "Meetings"}</h1>
+    <div className="container" style={{ padding: "2rem 1rem", maxWidth: "900px", margin: "0 auto" }}>
+      <h1 style={{ marginBottom: "1.5rem" }}>{isAr ? "اللقاءات والمواعيد" : "Meetings & Schedule"}</h1>
 
+      {/* Active Jitsi room embedded if user joined */}
+      {activeRoom && (
+        <div
+          className="card"
+          style={{
+            marginBottom: "2rem",
+            padding: "1rem",
+            border: "2px solid var(--primary-color, #2563eb)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justify: "space-between",
+              alignItems: "center",
+              marginBottom: "1rem",
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: "1.25rem" }}>
+              {isAr ? `اجتماع جاري مع: ${activeRoom.other_name}` : `Active Meeting with: ${activeRoom.other_name}`}
+            </h2>
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              <button
+                className="btn"
+                style={{ backgroundColor: "#dc2626", color: "#fff" }}
+                onClick={() => handleEndMeeting(activeRoom.id)}
+              >
+                {isAr ? "إنهاء اللقاء" : "End Meeting"}
+              </button>
+              <button className="btn btn-secondary" onClick={() => setActiveRoom(null)}>
+                {isAr ? "إغلاق الشاشة" : "Minimize Window"}
+              </button>
+            </div>
+          </div>
+          <div style={{ width: "100%", height: "500px", borderRadius: "8px", overflow: "hidden" }}>
+            <iframe
+              src={`https://meet.jit.si/${activeRoom.room_name}`}
+              title="Jitsi Meeting"
+              style={{ width: "100%", height: "100%", border: 0 }}
+              allow="camera; microphone; display-capture; autoplay"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Schedule a new meeting card */}
       <div className="card" style={{ padding: "1.5rem", marginBottom: "2rem" }}>
-        <h2 style={{ fontSize: "1.25rem", marginBottom: "1rem" }}>{isAr ? "تحديد ميعاد جديد" : "Schedule a new meeting"}</h2>
-        <form onSubmit={handleSchedule} style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", alignItems: "flex-end" }}>
+        <h2 style={{ fontSize: "1.2rem", marginBottom: "1rem" }}>
+          {isAr ? "جدولة لقاء جديد" : "Schedule a New Meeting"}
+        </h2>
+        {formError && (
+          <div
+            style={{
+              color: "#b91c1c",
+              backgroundColor: "#fee2e2",
+              padding: "0.5rem",
+              borderRadius: "4px",
+              marginBottom: "1rem",
+            }}
+          >
+            {formError}
+          </div>
+        )}
+        <form
+          onSubmit={handleCreateMeeting}
+          style={{ display: "grid", gap: "1rem", gridTemplateColumns: "1fr 1fr auto" }}
+        >
           <div>
-            <label style={{ display: "block", fontSize: "0.875rem", marginBottom: "0.25rem" }}>
-              {isAr ? "مع" : "With"}
+            <label style={{ display: "block", marginBottom: "0.25rem", fontSize: "0.875rem" }}>
+              {isAr ? "اختر الشخص" : "Select Partner"}
             </label>
-            <select className="input" value={otherUserId} onChange={(e) => setOtherUserId(e.target.value)} required>
-              <option value="">{isAr ? "اختر شخص من محادثاتك" : "Choose someone from your chats"}</option>
+            <select
+              className="input"
+              value={otherUserId}
+              onChange={(e) => setOtherUserId(e.target.value)}
+              required
+            >
+              <option value="">{isAr ? "-- اختر محادثة --" : "-- Select Conversation --"}</option>
               {conversations.map((c) => (
-                <option key={c.other_user_id} value={c.other_user_id}>{c.name}</option>
+                <option key={c.other_user_id} value={c.other_user_id}>
+                  {c.name}
+                </option>
               ))}
             </select>
           </div>
+
           <div>
-            <label style={{ display: "block", fontSize: "0.875rem", marginBottom: "0.25rem" }}>
-              {isAr ? "الميعاد" : "Date & time"}
+            <label style={{ display: "block", marginBottom: "0.25rem", fontSize: "0.875rem" }}>
+              {isAr ? "الموعد والوقت" : "Date & Time"}
             </label>
             <input
               type="datetime-local"
@@ -154,22 +253,36 @@ const Meetings = () => {
               required
             />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {isAr ? "تحديد الميعاد" : "Schedule"}
-          </button>
+
+          <div style={{ display: "flex", alignItems: "flex-end" }}>
+            <button className="btn btn-primary" type="submit" disabled={submitting}>
+              {submitting ? (isAr ? "جاري الحفظ..." : "Scheduling...") : isAr ? "حجز الموعد" : "Schedule"}
+            </button>
+          </div>
         </form>
-        {formError && <p style={{ color: "var(--danger-color, #dc2626)", marginTop: "0.5rem" }}>{formError}</p>}
       </div>
 
-      <h2 style={{ fontSize: "1.25rem", marginBottom: "1rem" }}>{isAr ? "اجتماعاتي" : "My meetings"}</h2>
+      {/* Meetings List */}
+      <h2>{isAr ? "قائمة اللقاءات" : "Your Meetings"}</h2>
       {loading ? (
-        <p>{isAr ? "جارٍ التحميل..." : "Loading..."}</p>
+        <p>{isAr ? "جاري التحميل..." : "Loading meetings..."}</p>
       ) : meetings.length === 0 ? (
-        <p style={{ color: "var(--text-secondary)" }}>{isAr ? "لا توجد اجتماعات بعد" : "No meetings yet"}</p>
+        <p>{isAr ? "لا توجد لقاءات مجدولة حالياً." : "No scheduled meetings found."}</p>
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+        <div style={{ display: "grid", gap: "1rem", marginTop: "1rem" }}>
           {meetings.map((m) => (
-            <div key={m.id} className="card" style={{ padding: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "0.75rem" }}>
+            <div
+              key={m.id}
+              className="card"
+              style={{
+                padding: "1rem",
+                display: "flex",
+                justify: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+              }}
+            >
               <div>
                 <div style={{ fontWeight: 600 }}>{m.other_name}</div>
                 <div style={{ fontSize: "0.875rem", color: "var(--text-secondary)" }}>
@@ -188,6 +301,13 @@ const Meetings = () => {
                 <div style={{ display: "flex", gap: "0.5rem" }}>
                   <button className="btn btn-primary" onClick={() => handleJoin(m)}>
                     {isAr ? "انضمام" : "Join"}
+                  </button>
+                  <button
+                    className="btn"
+                    style={{ backgroundColor: "#dc2626", color: "#fff" }}
+                    onClick={() => handleEndMeeting(m.id)}
+                  >
+                    {isAr ? "إنهاء" : "End"}
                   </button>
                   <button className="btn btn-secondary" onClick={() => handleCancel(m.id)}>
                     {isAr ? "إلغاء" : "Cancel"}
