@@ -17,10 +17,52 @@ const Meetings = () => {
   const [formError, setFormError] = useState("");
   const [activeRoom, setActiveRoom] = useState(null); // { id, room_name, other_name }
 
+  // حالات العداد التنازلي والتنبيه والإنهاء
+  const [timeLeft, setTimeLeft] = useState(3600); // 3600 ثانية = 60 دقيقة
+  const [showWarning, setShowWarning] = useState(false);
+  const [isMeetingEnded, setIsMeetingEnded] = useState(false);
+
   useEffect(() => {
     fetchMeetings();
     fetchConversations();
   }, []);
+
+  // إدارة التايمر عند الانضمام لغرفة اجتماعات
+  useEffect(() => {
+    if (!activeRoom) return;
+
+    // إعادة ضبط التايمر عند بدء الاجتماع
+    setTimeLeft(3600);
+    setShowWarning(false);
+    setIsMeetingEnded(false);
+
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          setIsMeetingEnded(true); // إظهار شاشة النهاية
+          setActiveRoom(null);     // إغلاق غرفة الاجتماع
+          return 0;
+        }
+
+        // إظهار تنبيه عند متبقي 5 دقائق (300 ثانية)
+        if (prev === 300) {
+          setShowWarning(true);
+        }
+
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [activeRoom]);
+
+  // تنسيق الوقت المتبقي mm:ss
+  const formatTime = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
+  };
 
   const fetchConversations = async () => {
     try {
@@ -43,26 +85,24 @@ const Meetings = () => {
     }
   };
 
-  const handleCreateMeeting = async (e) => {
+  const handleSchedule = async (e) => {
     e.preventDefault();
-    setFormError("");
     if (!otherUserId || !scheduledTime) {
-      setFormError(isAr ? "برجاء اختيار المستخدم وتحديد الوقت" : "Please select a user and time");
+      setFormError(isAr ? "برجاء اختيار المستخدم وتحديد موعد الاجتماع" : "Please select a user and meeting time");
       return;
     }
-
+    setFormError("");
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      const isoTime = new Date(scheduledTime).toISOString();
       await api.post("/meetings", {
         other_user_id: parseInt(otherUserId, 10),
-        scheduled_time: isoTime,
+        scheduled_time: new Date(scheduledTime).toISOString(),
       });
       setScheduledTime("");
       fetchMeetings();
     } catch (err) {
-      const msg = err.response?.data?.detail || (isAr ? "فشل إنشاء الاجتماع" : "Failed to create meeting");
-      setFormError(msg);
+      console.error("Failed to schedule meeting:", err);
+      setFormError(err.response?.data?.detail || (isAr ? "فشل جدولة الاجتماع" : "Failed to schedule meeting"));
     } finally {
       setSubmitting(false);
     }
@@ -76,163 +116,209 @@ const Meetings = () => {
         room_name: res.data.room_name,
         other_name: meeting.other_name,
       });
-      fetchMeetings();
     } catch (err) {
-      const detail = err.response?.data?.detail || "";
-      if (detail.startsWith("too_early:")) {
-        const timeStr = detail.split("too_early:")[1];
-        const dateObj = new Date(timeStr);
-        alert(
-          isAr
-            ? `الموعد لم يحن بعد! يمكنك الانضمام قبل الموعد بـ 10 دقائق (${dateObj.toLocaleTimeString(
-                "ar-EG"
-              )})`
-            : `Too early! You can join 10 minutes before the scheduled time (${dateObj.toLocaleTimeString(
-                "en-US"
-              )})`
-        );
-      } else if (detail === "meeting_expired") {
-        alert(isAr ? "انتهت مدة هذا الاجتماع" : "This meeting has expired");
-        fetchMeetings();
-      } else {
-        alert(isAr ? "فشل الانضمام للاجتماع" : "Failed to join meeting");
-      }
+      console.error("Failed to join meeting:", err);
     }
   };
 
-  const handleEndMeeting = async (meetingId) => {
-    if (!window.confirm(isAr ? "هل أنت تأكد من إنهاء اللقاء رسمياً؟" : "Are you sure you want to end this meeting?")) {
-      return;
-    }
+  const handleCancel = async (id) => {
     try {
-      await api.post(`/meetings/${meetingId}/end`);
-      if (activeRoom && activeRoom.id === meetingId) {
-        setActiveRoom(null);
-      }
+      await api.post(`/meetings/${id}/cancel`);
       fetchMeetings();
     } catch (err) {
-      alert(isAr ? "فشل إنهاء الاجتماع" : "Failed to end meeting");
-    }
-  };
-
-  const handleCancel = async (meetingId) => {
-    if (!window.confirm(isAr ? "هل أنت تأكد من إلغاء الموعد؟" : "Are you sure you want to cancel?")) {
-      return;
-    }
-    try {
-      await api.post(`/meetings/${meetingId}/cancel`);
-      fetchMeetings();
-    } catch (err) {
-      alert(isAr ? "فشل إلغاء الاجتماع" : "Failed to cancel meeting");
+      console.error("Failed to cancel meeting:", err);
     }
   };
 
   const statusBadge = (status) => {
     const styles = {
-      scheduled: { bg: "#e0f2fe", color: "#0369a1", text: isAr ? "مجدول" : "Scheduled" },
-      completed: { bg: "#dcfce7", color: "#15803d", text: isAr ? "مكتمل" : "Completed" },
-      missed: { bg: "#fee2e2", color: "#b91c1c", text: isAr ? "لم يحضر" : "Missed" },
-      cancelled: { bg: "#f3f4f6", color: "#4b5563", text: isAr ? "ملغى" : "Cancelled" },
+      scheduled: { bg: "rgba(16, 185, 129, 0.1)", color: "var(--accent-emerald)" },
+      cancelled: { bg: "rgba(239, 68, 68, 0.1)", color: "#ef4444" },
+      completed: { bg: "rgba(148, 163, 184, 0.1)", color: "var(--text-secondary)" },
     };
-    const s = styles[status] || styles.scheduled;
+    const labels = {
+      scheduled: isAr ? "مجدول" : "Scheduled",
+      cancelled: isAr ? "ملغى" : "Cancelled",
+      completed: isAr ? "مكتمل" : "Completed",
+    };
+    const s = styles[status] || styles.completed;
     return (
       <span
         style={{
+          padding: "0.25rem 0.6rem",
+          borderRadius: "12px",
+          fontSize: "0.75rem",
+          fontWeight: "600",
           backgroundColor: s.bg,
           color: s.color,
-          padding: "0.25rem 0.6rem",
-          borderRadius: "9999px",
-          fontSize: "0.8rem",
-          fontWeight: 600,
         }}
       >
-        {s.text}
+        {labels[status] || status}
       </span>
     );
   };
 
-  return (
-    <div className="container" style={{ padding: "2rem 1rem", maxWidth: "900px", margin: "0 auto" }}>
-      <h1 style={{ marginBottom: "1.5rem" }}>{isAr ? "اللقاءات والمواعيد" : "Meetings & Schedule"}</h1>
-
-      {/* Active Jitsi room embedded if user joined */}
-      {activeRoom && (
+  if (activeRoom) {
+    return (
+      <div style={{ position: "relative", width: "100%", height: "100vh", backgroundColor: "#000" }}>
+        {/* شريط العداد التنازلي العلوي */}
         <div
-          className="card"
           style={{
-            marginBottom: "2rem",
+            position: "absolute",
+            top: "15px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1000,
+            backgroundColor: timeLeft <= 300 ? "#dc2626" : "#1e293b",
+            color: "#ffffff",
+            padding: "8px 20px",
+            borderRadius: "20px",
+            fontWeight: "bold",
+            fontSize: "0.95rem",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            transition: "all 0.3s ease",
+            border: "1px solid rgba(255,255,255,0.1)",
+          }}
+        >
+          <span>⏱️ {isAr ? "الوقت المتبقي:" : "Time Left:"} {formatTime(timeLeft)}</span>
+        </div>
+
+        {/* بنر التنبيه عند متبقي 5 دقائق */}
+        {showWarning && timeLeft > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              top: "65px",
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 1000,
+              backgroundColor: "#f59e0b",
+              color: "#000000",
+              padding: "10px 20px",
+              borderRadius: "8px",
+              fontWeight: "600",
+              fontSize: "0.875rem",
+              boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <span>⚠️ {isAr ? "متبقي 5 دقائق فقط على نهاية مدة الاجتماع!" : "Only 5 minutes remaining for this meeting!"}</span>
+            <button
+              onClick={() => setShowWarning(false)}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                fontWeight: "bold",
+                marginRight: isAr ? "8px" : "0",
+                marginLeft: isAr ? "0" : "8px",
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* زر إغلاق الاجتماع */}
+        <div style={{ position: "absolute", top: "15px", right: "15px", zIndex: 1000 }}>
+          <button className="btn btn-secondary" onClick={() => setActiveRoom(null)}>
+            {isAr ? "مغادرة الاجتماع" : "Leave Meeting"}
+          </button>
+        </div>
+
+        {/* إطار Jitsi Meeting */}
+        <iframe
+          src={`https://meet.jit.si/${activeRoom.room_name}`}
+          title="Jitsi Meeting"
+          style={{ width: "100%", height: "100%", border: "none" }}
+          allow="camera; microphone; display-capture; autoplay; clipboard-write"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="container page-content" style={{ maxWidth: "800px" }}>
+      <h2 style={{ marginBottom: "1.5rem" }}>{isAr ? "الاجتماعات" : "Meetings"}</h2>
+
+      {/* شاشة الانتهاء اللطيفة بعد مرور 60 دقيقة */}
+      {isMeetingEnded && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.85)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: 2000,
             padding: "1rem",
-            border: "2px solid var(--primary-color, #2563eb)",
           }}
         >
           <div
+            className="card"
             style={{
-              display: "flex",
-              justify: "space-between",
-              alignItems: "center",
-              marginBottom: "1rem",
+              padding: "2.5rem",
+              textAlign: "center",
+              maxWidth: "450px",
+              width: "100%",
+              backgroundColor: "#1e293b",
+              borderRadius: "16px",
+              border: "1px solid rgba(255,255,255,0.1)",
             }}
           >
-            <h2 style={{ margin: 0, fontSize: "1.25rem" }}>
-              {isAr ? `اجتماع جاري مع: ${activeRoom.other_name}` : `Active Meeting with: ${activeRoom.other_name}`}
-            </h2>
-            <div style={{ display: "flex", gap: "0.5rem" }}>
-              <button
-                className="btn"
-                style={{ backgroundColor: "#dc2626", color: "#fff" }}
-                onClick={() => handleEndMeeting(activeRoom.id)}
-              >
-                {isAr ? "إنهاء اللقاء" : "End Meeting"}
-              </button>
-              <button className="btn btn-secondary" onClick={() => setActiveRoom(null)}>
-                {isAr ? "إغلاق الشاشة" : "Minimize Window"}
-              </button>
-            </div>
-          </div>
-          <div style={{ width: "100%", height: "500px", borderRadius: "8px", overflow: "hidden" }}>
-            <iframe
-              src={`https://meet.jit.si/${activeRoom.room_name}`}
-              title="Jitsi Meeting"
-              style={{ width: "100%", height: "100%", border: 0 }}
-              allow="camera; microphone; display-capture; autoplay"
-            />
+            <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>👏</div>
+            <h3 style={{ color: "#fff", marginBottom: "0.5rem" }}>
+              {isAr ? "انتهت مدة الجلسة (60 دقيقة)" : "Session Ended (60 Mins)"}
+            </h3>
+            <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem", fontSize: "0.95rem" }}>
+              {isAr
+                ? "شكراً لمشاركتك المعرفة عبر SkillsBridge! نتمنى أن تكون الجلسة كانت مثمرة لك ولشريكك."
+                : "Thank you for sharing knowledge on SkillsBridge! We hope you had a productive session."}
+            </p>
+            <button
+              className="btn btn-primary"
+              onClick={() => setIsMeetingEnded(false)}
+              style={{ width: "100%" }}
+            >
+              {isAr ? "العودة لقائمة الاجتماعات" : "Back to Meetings"}
+            </button>
           </div>
         </div>
       )}
 
-      {/* Schedule a new meeting card */}
+      {/* نموذج جدولة اجتماع جديد */}
       <div className="card" style={{ padding: "1.5rem", marginBottom: "2rem" }}>
-        <h2 style={{ fontSize: "1.2rem", marginBottom: "1rem" }}>
-          {isAr ? "جدولة لقاء جديد" : "Schedule a New Meeting"}
-        </h2>
+        <h3 style={{ fontSize: "1.1rem", marginBottom: "1rem" }}>
+          {isAr ? "جدولة اجتماع جديد" : "Schedule New Meeting"}
+        </h3>
+
         {formError && (
-          <div
-            style={{
-              color: "#b91c1c",
-              backgroundColor: "#fee2e2",
-              padding: "0.5rem",
-              borderRadius: "4px",
-              marginBottom: "1rem",
-            }}
-          >
+          <div style={{ color: "#ef4444", fontSize: "0.875rem", marginBottom: "1rem" }}>
             {formError}
           </div>
         )}
-        <form
-          onSubmit={handleCreateMeeting}
-          style={{ display: "grid", gap: "1rem", gridTemplateColumns: "1fr 1fr auto" }}
-        >
+
+        <form onSubmit={handleSchedule} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           <div>
-            <label style={{ display: "block", marginBottom: "0.25rem", fontSize: "0.875rem" }}>
-              {isAr ? "اختر الشخص" : "Select Partner"}
+            <label style={{ display: "block", fontSize: "0.875rem", marginBottom: "0.3rem" }}>
+              {isAr ? "المستخدم" : "User"}
             </label>
             <select
-              className="input"
+              className="input-field"
               value={otherUserId}
               onChange={(e) => setOtherUserId(e.target.value)}
-              required
+              style={{ width: "100%", padding: "0.5rem" }}
             >
-              <option value="">{isAr ? "-- اختر محادثة --" : "-- Select Conversation --"}</option>
+              <option value="">{isAr ? "-- اختر مستخدماً --" : "-- Select User --"}</option>
               {conversations.map((c) => (
                 <option key={c.other_user_id} value={c.other_user_id}>
                   {c.name}
@@ -242,34 +328,37 @@ const Meetings = () => {
           </div>
 
           <div>
-            <label style={{ display: "block", marginBottom: "0.25rem", fontSize: "0.875rem" }}>
-              {isAr ? "الموعد والوقت" : "Date & Time"}
+            <label style={{ display: "block", fontSize: "0.875rem", marginBottom: "0.3rem" }}>
+              {isAr ? "الموعد" : "Date & Time"}
             </label>
             <input
               type="datetime-local"
-              className="input"
+              className="input-field"
               value={scheduledTime}
               onChange={(e) => setScheduledTime(e.target.value)}
-              required
+              style={{ width: "100%", padding: "0.5rem" }}
             />
           </div>
 
-          <div style={{ display: "flex", alignItems: "flex-end" }}>
-            <button className="btn btn-primary" type="submit" disabled={submitting}>
-              {submitting ? (isAr ? "جاري الحفظ..." : "Scheduling...") : isAr ? "حجز الموعد" : "Schedule"}
-            </button>
-          </div>
+          <button className="btn btn-primary" type="submit" disabled={submitting}>
+            {submitting ? (isAr ? "جاري الحفظ..." : "Scheduling...") : isAr ? "حفظ الموعد" : "Schedule"}
+          </button>
         </form>
       </div>
 
-      {/* Meetings List */}
-      <h2>{isAr ? "قائمة اللقاءات" : "Your Meetings"}</h2>
+      {/* قائمة الاجتماعات */}
+      <h3 style={{ fontSize: "1.1rem", marginBottom: "1rem" }}>
+        {isAr ? "قائمة الاجتماعات" : "Meeting List"}
+      </h3>
+
       {loading ? (
-        <p>{isAr ? "جاري التحميل..." : "Loading meetings..."}</p>
+        <div>{isAr ? "جاري التحميل..." : "Loading..."}</div>
       ) : meetings.length === 0 ? (
-        <p>{isAr ? "لا توجد لقاءات مجدولة حالياً." : "No scheduled meetings found."}</p>
+        <div style={{ color: "var(--text-secondary)" }}>
+          {isAr ? "لا يوجد اجتماعات مجدولة حالياً" : "No scheduled meetings yet."}
+        </div>
       ) : (
-        <div style={{ display: "grid", gap: "1rem", marginTop: "1rem" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
           {meetings.map((m) => (
             <div
               key={m.id}
@@ -277,7 +366,7 @@ const Meetings = () => {
               style={{
                 padding: "1rem",
                 display: "flex",
-                justify: "space-between",
+                justifyContent: "space-between",
                 alignItems: "center",
                 flexWrap: "wrap",
                 gap: "0.75rem",
@@ -301,13 +390,6 @@ const Meetings = () => {
                 <div style={{ display: "flex", gap: "0.5rem" }}>
                   <button className="btn btn-primary" onClick={() => handleJoin(m)}>
                     {isAr ? "انضمام" : "Join"}
-                  </button>
-                  <button
-                    className="btn"
-                    style={{ backgroundColor: "#dc2626", color: "#fff" }}
-                    onClick={() => handleEndMeeting(m.id)}
-                  >
-                    {isAr ? "إنهاء" : "End"}
                   </button>
                   <button className="btn btn-secondary" onClick={() => handleCancel(m.id)}>
                     {isAr ? "إلغاء" : "Cancel"}
