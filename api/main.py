@@ -983,7 +983,8 @@ async def get_messages(conversation_id: int, user_id: int = Depends(get_current_
         values={"cid": conversation_id},
     )
     msgs = []
-    for r in rows:
+    for row in rows:
+        r = dict(row)
         msgs.append({
             "id": r.get('Message_ID') or r.get('id'),
             "sender_id": r.get('Sender_ID') or r.get('sender_id'),
