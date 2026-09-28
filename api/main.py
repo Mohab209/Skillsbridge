@@ -1379,7 +1379,7 @@ async def export_analytics(
     require_db()
 
     # Get the analytics API key from Vercel environment variables
-    analytics_api_key = os.getenv("ANALYTICS_API_KEY") or os.getenv("API_KEY")
+    analytics_api_key = os.getenv("DATA_TEAM_API_KEY")
 
     if not analytics_api_key:
         raise HTTPException(
