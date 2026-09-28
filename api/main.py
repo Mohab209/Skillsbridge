@@ -1367,6 +1367,64 @@ async def track_analytics(payload: AnalyticsPayload, authorization: Optional[str
 
     return {"success": True}
 
+@api_router.get("/analytics/export")
+async def export_analytics(
+    x_api_key: Optional[str] = Header(None),
+):
+    """
+    Export all analytics events as JSON.
+    Requires x-api-key header.
+    """
+
+    require_db()
+
+    # Get the analytics API key from Vercel environment variables
+    analytics_api_key = os.getenv("ANALYTICS_API_KEY") or os.getenv("API_KEY")
+
+    if not analytics_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="ANALYTICS_API_KEY is not configured on the server"
+        )
+
+    if not x_api_key or x_api_key != analytics_api_key:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid API key"
+        )
+
+    try:
+        rows = await db.fetch_all(
+            "SELECT * FROM analytics_events"
+        )
+
+        data = []
+
+        for row in rows:
+            item = dict(row)
+
+            # Convert metadata JSON string back into an object
+            if "Metadata" in item and isinstance(item["Metadata"], str):
+                try:
+                    item["Metadata"] = json.loads(item["Metadata"])
+                except Exception:
+                    pass
+
+            data.append(item)
+
+        return {
+            "success": True,
+            "count": len(data),
+            "data": data,
+        }
+
+    except Exception as e:
+        logger.error("Failed exporting analytics: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to export analytics"
+        )
+
 
 @api_router.post("/admin/backfill-embeddings")
 async def backfill_embeddings(
