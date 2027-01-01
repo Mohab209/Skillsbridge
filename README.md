@@ -1,43 +1,51 @@
-﻿# SkillsBridge
+# SkillsBridge
 
-Connect Skills, Build Future - A platform for skill sharing and learning.
+*Connect skills, build the future.* A web platform where people share skills, get matched, chat and meet to learn from each other.
+
+**Live:** https://skillsbridge-eight.vercel.app
 
 ## Features
-- Authentication (Email/Password + Google OAuth)
-- Skill Management
-- Skill Matching
-- Real-time Chat
-- AI Skill Assessment
 
-## Tech Stack
-- Backend: Python + FastAPI + MySQL
-- Frontend: React + Vite
-- Deployment: Vercel (frontend + Python API serverless), Docker, Gunicorn
+- Sign up with email and password or Google
+- Skill management and AI skill assessment quizzes
+- Matching between learners using skill embeddings
+- Chat, scheduled meetings with missed-meeting bans, and web push notifications
+- Arabic/English interface and themes
+- Usage event tracking, analysed in a Power BI dashboard (`analytics/`)
 
-## Local Development
-1. Clone the repository
-2. Backend setup:
-   - `cd api`
-   - `python -m venv .venv`
-   - `.venv\Scripts\activate` (Windows)
-   - `pip install -r requirements.txt`
-   - Copy `.env.example` to `.env` and set values
-3. Frontend setup:
-   - `cd ../frontend`
-   - `npm install`
-4. Run both:
-   - `cd api` and `uvicorn main:app --host 0.0.0.0 --port 5000`
-   - `cd ../frontend` and `npm run dev`
+## Tech stack
 
-## Vercel Deployment
-- The frontend is built to `frontend/dist`.
-- The Python API is served from `api/[...slug].py` using Vercel Python functions.
-- Ensure `vercel.json` is present and the `api` directory contains `requirements.txt`.
+FastAPI · MySQL · React + Vite · Groq and Hugging Face · Vercel · Docker
 
-## Optional Docker Run
-- `docker compose up --build`
+## Project structure
 
-## API Notes
-- The backend now runs in FastAPI and exposes `/api/*` routes.
-- The frontend proxy is configured in `frontend/vite.config.js`.
-- `Procfile` and `gunicorn_conf.py` are provided for production deployment outside Vercel.
+```text
+api/         FastAPI application (routes under /api)
+frontend/    React + Vite application
+analytics/   Power BI event analysis dashboard
+vercel.json  Vercel build and routing
+```
+
+## Run locally
+
+You need a MySQL database that already has the tables. This repository does not include the schema or migrations.
+
+```bash
+# backend
+cd api
+python -m venv .venv
+.venv\Scripts\activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env           # fill in the values
+uvicorn main:app --port 5000 --reload
+
+# frontend, in a second terminal
+cd frontend
+npm install
+cp .env.example .env
+npm run dev
+```
+
+Set `JWT_SECRET` to a long random value; never run a public server with the default. Google sign-in needs `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`.
+
+Or with Docker: `docker compose up --build`.
