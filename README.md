@@ -1,5 +1,7 @@
 # SkillsBridge
 
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square) ![React](https://img.shields.io/badge/React-20232A?style=flat-square) ![MySQL](https://img.shields.io/badge/MySQL-555555?style=flat-square)
+
 *Connect skills, build the future.* A web platform where people share skills, get matched, chat and meet to learn from each other.
 
 **Live:** https://skillsbridge-eight.vercel.app
@@ -49,3 +51,9 @@ npm run dev
 Set `JWT_SECRET` to a long random value; never run a public server with the default. Google sign-in needs `VITE_GOOGLE_CLIENT_ID` in `frontend/.env`.
 
 Or with Docker: `docker compose up --build`.
+
+---
+
+**Mohab Ahmed** · Junior Data Analyst | Data Analysis Instructor | PL-300
+
+[LinkedIn](https://www.linkedin.com/in/mohabhigazy) · [More projects](https://github.com/Mohab209)
